@@ -33,7 +33,7 @@ const { requireAuth, requireRole, requireTemplateEditor,
 const { visibleStores, canSee } = require('../services/rc-scope');
 const { USER_ROSTER } = require('./auth');
 const insights = require('../services/audit-insights');
-const { buildWorkbook } = require('../services/audit-export');
+const { buildWorkbook, unscoredAnswers } = require('../services/audit-export');
 const video = require('../services/audit-video');
 const agent = require('../services/pai-agent');
 const claude = require('../services/claude');
@@ -604,6 +604,11 @@ router.get('/responses/:id', async (req, res) => {
     .map(Number).sort((a, b) => a - b)
     .map(n => ({ n, paths: row.photos[n] || [] }));
 
+  // On a scored walk the written answer has its own card; anywhere else it is
+  // one more answer in the list.
+  const def = await templates.getTemplate(row.audit_id);
+  const fixesQ = def && graded.maxScore > 0 ? def.questions.find(q => q.type === 'longtext') : null;
+
   res.json({
     id: row.id,
     created_at: row.created_at,
@@ -614,6 +619,7 @@ router.get('/responses/:id', async (req, res) => {
     fixes: row.fixes,
     templateVersion: row.template_version,
     photoQuestions,
+    answered: unscoredAnswers(def, row, [...graded.results, ...(fixesQ ? [fixesQ] : [])]),
     ...graded,
   });
 });

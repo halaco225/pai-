@@ -922,6 +922,16 @@ async function openOne(id){
         : '<div class="muted">No pictures.</div>'}
     </div>`).join('');
 
+  // A count or a questionnaire has nothing to mark, so there is no score to
+  // show and the cards built from the marking would all be empty. What it
+  // does have is the answers themselves.
+  const scored = Number(r.maxScore) > 0;
+  const answered = (r.answered || []).map(q => `
+    <div style="margin-bottom:12px;">
+      <div class="muted" style="font-size:12.5px;line-height:1.45;">${q.n}. ${esc(q.title)}</div>
+      <div style="white-space:pre-wrap;font-size:13.5px;margin-top:2px;">${q.said === '' ? '<span class="muted">No answer</span>' : esc(q.said)}</div>
+    </div>`).join('');
+
   document.getElementById('one').innerHTML = `
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
@@ -930,15 +940,16 @@ async function openOne(id){
           <div class="muted" style="margin-top:4px;">${esc(r.name)} · ${esc(when(r.created_at))}${r.area_coach ? ' · AC ' + esc(r.area_coach) : ''}</div>
         </div>
         <div style="display:flex;align-items:center;gap:12px;">
-          <span class="pill ${band(p)}" style="font-size:15px;padding:6px 14px;">${r.score} / ${r.maxScore}</span>
+          ${scored ? `<span class="pill ${band(p)}" style="font-size:15px;padding:6px 14px;">${r.score} / ${r.maxScore}</span>` : ''}
           <button class="btn" onclick="removeResponse('${r.id}','${esc(r.name)}')">Delete</button>
         </div>
       </div>
     </div>
-    <div class="card"><div class="card-title">Their top 3 fixes</div>
-      <div style="white-space:pre-wrap;font-size:13.5px;line-height:1.55;">${esc(r.fixes || 'They did not write anything.')}</div></div>
-    <div class="card"><div class="card-title">What they found</div>${photos}</div>
-    <div class="card"><div class="card-title">Every graded question</div>${results}</div>`;
+    ${answered ? `<div class="card"><div class="card-title">What they answered</div>${answered}</div>` : ''}
+    ${scored ? `<div class="card"><div class="card-title">Their top 3 fixes</div>
+      <div style="white-space:pre-wrap;font-size:13.5px;line-height:1.55;">${esc(r.fixes || 'They did not write anything.')}</div></div>` : ''}
+    ${photos || scored ? `<div class="card"><div class="card-title">What they found</div>${photos}</div>` : ''}
+    ${scored ? `<div class="card"><div class="card-title">Every graded question</div>${results}</div>` : ''}`;
 
   for (const t of ['responses','summary','stores','ask']) document.getElementById('pane-' + t).style.display = 'none';
   document.getElementById('pane-one').style.display = 'block';

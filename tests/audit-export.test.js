@@ -11,7 +11,7 @@ const ExcelJS = require('exceljs');
 
 const { cleanTemplate, validateTemplate } = require('../services/audit-templates');
 const { whoAndWhere } = require('../services/audits');
-const { buildWorkbook } = require('../services/audit-export');
+const { buildWorkbook, unscoredAnswers } = require('../services/audit-export');
 
 const def = cleanTemplate(JSON.parse(fs.readFileSync(
   path.join(__dirname, '..', 'data', 'audits', 'rsc-alignment.json'), 'utf8')));
@@ -208,5 +208,40 @@ describe('the walks that do ask who and where', () => {
     // Where it always went: the first text question and the second.
     expect(nameQ).toBe(texts[0]);
     expect(storeQ).toBe(texts[1]);
+  });
+});
+
+// A count audit has nothing to mark, so grade() returns no results for it and
+// the response page, which was drawn from the results, showed three empty
+// cards for a walk somebody had filled in.
+describe('what one walk answered outside the score', () => {
+  const count = {
+    questions: [
+      { n: 1, type: 'text', title: 'Your first name', points: 0 },
+      { n: 2, type: 'number', title: 'How many medium screens?', points: 0 },
+      { n: 3, type: 'single', title: 'Enough for Friday?', choices: ['Yes', 'No'], points: 0 },
+      { n: 4, type: 'number', title: 'How many short?', points: 0, showIf: { n: 3, equals: [1] } },
+      { n: 5, type: 'photo', title: 'Picture of the rack', points: 0 },
+      { n: 6, type: 'single', title: 'Scored one', choices: ['A', 'B'], correct: [0], points: 1 },
+      { n: 7, type: 'longtext', title: 'Anything else?', points: 0 },
+    ],
+  };
+  const row = { answers: { 1: 'Sam', '2': '14', 3: [0], 4: '9', 6: [0] }, photos: { 5: ['a.jpg'] } };
+
+  test('every unscored answer is there, in the words they gave', () => {
+    expect(unscoredAnswers(count, row, [{ n: 6 }])).toEqual([
+      { n: 2, title: 'How many medium screens?', said: 14 },
+      { n: 3, title: 'Enough for Friday?', said: 'Yes' },
+      { n: 7, title: 'Anything else?', said: '' },
+    ]);
+  });
+
+  test('a number left blank is no answer, not a zero', () => {
+    const blank = { answers: { 2: '', 3: [0] } };
+    expect(unscoredAnswers(count, blank, []).find(a => a.n === 2).said).toBe('');
+  });
+
+  test('a template that has since been deleted gives nothing rather than throwing', () => {
+    expect(unscoredAnswers(null, row, [])).toEqual([]);
   });
 });
