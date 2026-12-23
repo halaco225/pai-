@@ -33,7 +33,7 @@ const { requireAuth, requireRole, requireTemplateEditor,
 const { visibleStores, canSee } = require('../services/rc-scope');
 const { USER_ROSTER } = require('./auth');
 const insights = require('../services/audit-insights');
-const { buildWorkbook } = require('../services/audit-export');
+const { buildWorkbook, unscoredAnswers, headOf } = require('../services/audit-export');
 const video = require('../services/audit-video');
 const agent = require('../services/pai-agent');
 const claude = require('../services/claude');
@@ -604,6 +604,11 @@ router.get('/responses/:id', async (req, res) => {
     .map(Number).sort((a, b) => a - b)
     .map(n => ({ n, paths: row.photos[n] || [] }));
 
+  // On a scored walk the written answer has its own card; anywhere else it is
+  // one more answer in the list.
+  const def = await templates.getTemplate(row.audit_id);
+  const fixesQ = def && graded.maxScore > 0 ? def.questions.find(q => q.type === 'longtext') : null;
+
   res.json({
     id: row.id,
     created_at: row.created_at,
@@ -614,6 +619,7 @@ router.get('/responses/:id', async (req, res) => {
     fixes: row.fixes,
     templateVersion: row.template_version,
     photoQuestions,
+    answered: unscoredAnswers(def, row, [...graded.results, ...(fixesQ ? [fixesQ] : [])]),
     ...graded,
   });
 });
@@ -1218,7 +1224,7 @@ async function exportRows(req, res) {
   questions.sort((a, b) => a.n - b.n);
 
   const header = ['Date', 'Store', 'Store name', 'Area Coach', 'Name', 'Score', 'Out of',
-    ...questions.map(q => `Q${q.n}`), 'Top 3 fixes'];
+    ...questions.map(headOf), 'Top 3 fixes'];
 
   const body = rows.map((row, i) => {
     const s = assignments[row.store_number] || {};
@@ -1320,6 +1326,7 @@ async function scoreWorkbook(req, res) {
 
   sheet.addRow(data.header);
   sheet.getRow(1).font = { bold: true };
+  sheet.getRow(1).alignment = { wrapText: true, vertical: 'top' };
   for (const row of data.body) sheet.addRow(row);
 
   // The question columns are Right/Wrong, so colour them — this is the view
@@ -1335,12 +1342,11 @@ async function scoreWorkbook(req, res) {
   });
 
   sheet.columns.forEach((col, i) => {
-    col.width = i < 7 ? 16 : (i < 7 + data.questions.length ? 9 : 60);
+    col.width = i < 7 ? 16 : (i < 7 + data.questions.length ? 22 : 60);
   });
 
-  // The full question wording goes on its own sheet; as column headings it
-  // would make every column too wide to scan.
-  // The full question wording, and underneath each one what people actually
+  // The wording is in each column heading too. This sheet lists it again
+  // with, underneath each question, what people actually
   // answered -- the same breakdown the summary tab shows, one row per choice
   // so it can be filtered and pivoted rather than only read.
   const key = book.addWorksheet('Questions');

@@ -57,6 +57,14 @@ function answerFor(row, q) {
 const indexes = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v])
   .map(Number).filter(Number.isInteger);
 
+/**
+ * The heading of a question's column: its number and what it asks.
+ *
+ * "Q4" alone sends whoever opened the sheet to another tab to find out what
+ * the column is. The number stays in front so the other sheets still tie up.
+ */
+const headOf = q => `Q${q.n}: ${String(q.title || '').replace(/\s+/g, ' ').trim()}`;
+
 /** The labels a choice answer picked, in the order the question lists them. */
 function labelsOf(q, given) {
   const choices = q.choices || [];
@@ -86,12 +94,36 @@ function cellOf(q, row) {
     return picked.join('; ');
   }
   if (q.type === 'scale' || q.type === 'number') {
+    // A number question left blank comes through as '', which Number() reads as 0.
+    if (given == null || String(given).trim() === '') return '';
     return Number.isFinite(Number(given)) ? Number(given) : '';
   }
   if (TEXTY.has(q.type)) return String(given == null ? '' : given).trim();
   // order, assign, hotspot: the answer is a shape, not a value. The score and
   // the walk itself carry those; a spreadsheet cell cannot.
   return given == null ? '' : 'Answered';
+}
+
+/**
+ * What one walk answered to the questions the score does not cover.
+ *
+ * The response page was drawn from the graded results alone, so a count or a
+ * questionnaire — nothing in it worth a point — opened as three empty cards.
+ * Pictures are left out: the page already draws those from the photo map.
+ * `results` is whatever the page shows somewhere else.
+ *
+ * The wording is today's template's, not the version the walk was taken on;
+ * only the answers are kept with the walk.
+ */
+function unscoredAnswers(def, row, results = []) {
+  if (!def) return [];
+  // The name and the store are the heading of the page already.
+  const { nameQ, storeQ } = whoAndWhere(def);
+  const marked = new Set([...results, nameQ, storeQ].filter(Boolean).map(r => r.n));
+  return def.questions
+    .filter(q => !marked.has(q.n) && q.type !== 'photo' && q.type !== 'video'
+      && visible(q, row.answers || {}))
+    .map(q => ({ n: q.n, title: q.title, said: cellOf(q, row) }));
 }
 
 /**
@@ -180,8 +212,9 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
     ...(storeQ ? [whoLabel, 'Store name', 'Area Coach'] : []),
     ...(isScored ? ['Score', 'Out of'] : []), 'Version'];
   const sheet = book.addWorksheet('Responses');
-  sheet.addRow([...meta, ...questions.map(q => `Q${q.n}`)]);
+  sheet.addRow([...meta, ...questions.map(headOf)]);
   bold(sheet);
+  sheet.getRow(1).alignment = { wrapText: true, vertical: 'top' };
 
   rows.forEach((row, i) => {
     const s = assignments[row.store_number] || {};
@@ -210,7 +243,7 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
   });
 
   filterable(sheet, meta.length + questions.length);
-  sheet.columns.forEach((col, i) => { col.width = i < meta.length ? 16 : 13; });
+  sheet.columns.forEach((col, i) => { col.width = i < meta.length ? 16 : 26; });
 
   // ── Questions: the wording the Q columns stand for ────────────────────────
   const key = book.addWorksheet('Questions');
@@ -401,4 +434,4 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
   return book;
 }
 
-module.exports = { buildWorkbook, numOf, splitTitle, cellOf, numericQuestions };
+module.exports = { buildWorkbook, numOf, splitTitle, cellOf, numericQuestions, unscoredAnswers, headOf };
