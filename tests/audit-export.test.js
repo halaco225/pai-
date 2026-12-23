@@ -11,7 +11,7 @@ const ExcelJS = require('exceljs');
 
 const { cleanTemplate, validateTemplate } = require('../services/audit-templates');
 const { whoAndWhere } = require('../services/audits');
-const { buildWorkbook, unscoredAnswers } = require('../services/audit-export');
+const { buildWorkbook, unscoredAnswers, answerTable } = require('../services/audit-export');
 
 const def = cleanTemplate(JSON.parse(fs.readFileSync(
   path.join(__dirname, '..', 'data', 'audits', 'rsc-alignment.json'), 'utf8')));
@@ -246,5 +246,68 @@ describe('what one walk answered outside the score', () => {
 
   test('a template that has since been deleted gives nothing rather than throwing', () => {
     expect(unscoredAnswers(null, row, [])).toEqual([]);
+  });
+});
+
+// Summary and By store were built from marks alone, so a count audit showed
+// walks and "0/0" and none of the counts.
+describe('what everyone answered outside the score', () => {
+  const count = {
+    questions: [
+      { n: 1, type: 'text', title: 'Your first name', points: 0 },
+      { n: 2, type: 'text', title: 'Your store number', points: 0 },
+      { n: 3, type: 'number', title: 'How many medium screens?', points: 0 },
+      { n: 4, type: 'single', title: 'Enough for Friday?', choices: ['Yes', 'No'], points: 0 },
+      { n: 5, type: 'photo', title: 'Picture of the rack', points: 0 },
+      { n: 6, type: 'longtext', title: 'Anything else?', points: 0 },
+    ],
+  };
+  const rows = [
+    { id: 'a', respondent_name: 'Sam', store_number: '101', created_at: '2026-12-22T10:00:00Z',
+      answers: { 1: 'Sam', 2: '101', 3: '14', 4: [0], 6: 'Two are bent' } },
+    { id: 'b', respondent_name: 'Lee', store_number: '102', created_at: '2026-12-22T11:00:00Z',
+      answers: { 1: 'Lee', 2: '102', 3: '0', 4: [1], 6: '' } },
+    { id: 'c', respondent_name: 'Kai', store_number: '103', created_at: '2026-12-22T12:00:00Z',
+      answers: { 1: 'Kai', 2: '103', 3: '', 4: [0] } },
+  ];
+  const assignments = { 101: { store_name: 'Griffin', area_coach: 'Darian' } };
+
+  test('numbers are added up, and a blank is not a zero', () => {
+    const t = answerTable(count, rows, assignments);
+    expect(t.questions.map(q => q.n)).toEqual([3, 4, 6]);
+    expect(t.questions[0]).toMatchObject({ count: 2, total: 14, average: 7, low: 0, high: 14 });
+  });
+
+  test('choices are counted and written answers kept with their store', () => {
+    const t = answerTable(count, rows, assignments);
+    expect(t.questions[1].choices).toEqual([{ label: 'Yes', count: 2 }, { label: 'No', count: 1 }]);
+    expect(t.questions[2].texts).toEqual([{ store: '101', text: 'Two are bent' }]);
+  });
+
+  test('every walk is a row with its store and what it said', () => {
+    const t = answerTable(count, rows, assignments);
+    expect(t.walks).toHaveLength(3);
+    expect(t.walks[0]).toMatchObject({
+      id: 'a', name: 'Sam', store_number: '101', store_name: 'Griffin', area_coach: 'Darian',
+      cells: { 3: 14, 4: 'Yes', 6: 'Two are bent' },
+    });
+    expect(t.walks[2].cells[3]).toBe('');
+  });
+
+  test('a form that never asked who or where gets no row per person', () => {
+    const t = answerTable(def, [{ id: 'x', created_at: '2026-11-20T10:00:00Z', answers: {} }], {});
+    expect(t.walks).toEqual([]);
+    expect(t.questions.length).toBeGreaterThan(0);
+  });
+
+  test('a walk that is all marks has nothing to add', () => {
+    const quiz = { questions: [
+      { n: 1, type: 'text', title: 'Your name', points: 0 },
+      { n: 2, type: 'text', title: 'Store number', points: 0 },
+      { n: 3, type: 'single', title: 'Q', choices: ['A', 'B'], correct: [0], points: 1 },
+      { n: 4, type: 'longtext', title: 'Top 3 fixes', points: 0 },
+    ] };
+    expect(answerTable(quiz, rows, {})).toBeNull();
+    expect(answerTable(null, rows, {})).toBeNull();
   });
 });

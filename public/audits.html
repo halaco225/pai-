@@ -347,6 +347,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--brand);}
     <div class="card"><div class="card-title">What stands out</div><div id="sumStand" class="empty">Loading…</div></div>
     <div class="card"><div class="card-title">How it is going</div><div id="sumFacts" class="empty"></div></div>
     <div class="card"><div class="card-title">Across every response</div><div id="sumHead" class="empty"></div></div>
+    <div class="card" id="sumAnswersCard" style="display:none"><div class="card-title">What was answered</div><div id="sumAnswers"></div></div>
     <div class="card"><div class="card-title">Questions the region keeps missing (worst first)</div><div id="sumQ"></div></div>
     <div class="card"><div class="card-title">Same store, same mistake, more than once</div><div id="sumRepeat"></div></div>
     <div class="card"><div class="card-title">By Area Coach (lowest first)</div><div id="sumCoach"></div></div>
@@ -357,6 +358,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--brand);}
   <div id="pane-stores" style="display:none">
     <div class="filters"><select id="tAudit" title="Which test or audit"
       onchange="pickAudit(this.value)"></select><span id="filterSlotStores"></span></div>
+    <div class="card" id="storeAnswersCard" style="display:none"><div class="card-title">What each store answered</div>
+      <div id="storeAnswers" style="overflow-x:auto;"></div></div>
     <div class="card"><div class="card-title">By Area Coach (lowest first)</div>
       <div id="byArea" class="empty">Loading…</div></div>
     <div class="card"><div class="card-title">Average score by store (worst first)</div>
@@ -1107,15 +1110,64 @@ const cssId = s => String(s).replace(/[^a-z0-9]/gi, '-');
 // handler for every row after it.
 const jsq = s => esc(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 
+// ── Answers that carry no marks ─────────────────────────────────────────────
+//
+// A count or a questionnaire has no right and wrong, so nothing above or
+// below this had anything to draw for it: the tabs showed how many walks came
+// back and "0/0" beside each. These two draw what was actually answered.
+const num = v => typeof v === 'number' ? v.toLocaleString() : esc(v);
+const avgPill = (avg, max) => Number(max) > 0
+  ? `<span class="pill ${band(pct(avg, max))}">${avg}/${max}</span>` : '<span class="muted">—</span>';
+const cardOf = (id, on) => { document.getElementById(id).closest('.card').style.display = on ? '' : 'none'; };
+
+// Each question once: a number added up, a choice counted, a written answer
+// listed under the store that wrote it.
+function answersSummary(a){
+  return a.questions.map(q => {
+    let body = '<span class="muted">Nobody answered this.</span>';
+    if (q.count) body = `<b style="font-size:19px;">${num(q.total)}</b> <span class="muted">in total</span>
+      <span class="muted"> · average ${num(q.average)} · lowest ${num(q.low)} · highest ${num(q.high)} · from ${q.count} ${q.count === 1 ? 'walk' : 'walks'}</span>`;
+    if (q.choices && q.choices.some(c => c.count)) body = q.choices.map(c =>
+      `<span style="margin-right:16px;"><b>${c.count}</b> <span class="muted">${esc(c.label)}</span></span>`).join('');
+    if ((q.texts || []).length) body = q.texts.map(t =>
+      `<div style="white-space:pre-wrap;margin-top:3px;">${t.store ? `<span class="muted">${esc(t.store)}:</span> ` : ''}${esc(t.text)}</div>`).join('');
+    return `<div style="margin-bottom:16px;">
+      <div class="q-text muted">${q.n}. ${esc(q.title)}</div>
+      <div style="font-size:13.5px;margin-top:4px;">${body}</div></div>`;
+  }).join('');
+}
+
+// Every walk as a row and every question as a column, with the numbers added
+// up underneath. A row opens the walk it came from.
+function answersByStore(a){
+  const walks = [...a.walks].sort((x, y) =>
+    String(x.store_number).localeCompare(String(y.store_number), undefined, { numeric: true }));
+  return `<table><thead><tr><th>Store</th><th>Area Coach</th><th>Name</th><th>When</th>${
+      a.questions.map(q => `<th style="min-width:120px;font-weight:600;" title="${esc(q.title)}">${q.n}. ${esc(q.title)}</th>`).join('')}</tr></thead><tbody>` +
+    walks.map(w => `<tr class="openable" onclick="openOne('${jsq(w.id)}')">
+      <td>${esc(w.store_number)}${w.store_name ? ' <span class="muted">' + esc(w.store_name) + '</span>' : ''}</td>
+      <td class="muted">${esc(w.area_coach || '—')}</td><td>${esc(w.name)}</td><td class="muted">${esc(when(w.at))}</td>${
+      a.questions.map(q => `<td style="white-space:pre-wrap;">${w.cells[q.n] === '' ? '<span class="muted">—</span>' : num(w.cells[q.n])}</td>`).join('')}</tr>`).join('') +
+    `<tr><td colspan="4"><b>Total</b></td>${
+      a.questions.map(q => `<td><b>${q.count ? num(q.total) : ''}</b></td>`).join('')}</tr></tbody></table>`;
+}
+
 async function loadSummary(){
   const s = await fetch('/api/audits/summary?' + query()).then(r => r.json());
+  const scored = Number(s.maxScore) > 0;
+
+  // The two cards about missed questions mean nothing where nothing is marked.
+  cardOf('sumQ', scored); cardOf('sumRepeat', scored);
+  const ans = s.answers && s.answers.questions.length ? s.answers : null;
+  cardOf('sumAnswers', !!ans);
+  document.getElementById('sumAnswers').innerHTML = ans ? answersSummary(ans) : '';
 
   const mins = s.minutes || {};
   const facts = document.getElementById('sumFacts');
   facts.className = '';
   facts.innerHTML = `<div class="ins-grid">
       <div><b>${s.responses || 0}</b><span>Walks</span></div>
-      <div><b>${s.averageScore == null ? '—' : s.averageScore + '/' + s.maxScore}</b><span>Average score</span></div>
+      <div><b>${!scored || s.averageScore == null ? '—' : s.averageScore + '/' + s.maxScore}</b><span>Average score</span></div>
       <div><b>${mins.average == null ? '—' : mins.average + ' min'}</b>
         <span>Average to complete${mins.from ? ` · from ${mins.from}` : ''}</span></div>
       <div><b>${(s.perfect || []).length}</b><span>Perfect first time</span></div>
@@ -1129,7 +1181,7 @@ async function loadSummary(){
     ? `<table><thead><tr><th>Region</th><th>Stores</th><th>Walks</th><th>Average</th></tr></thead><tbody>` +
       s.regions.map(r => `<tr><td>${esc(r.region_coach)}</td><td class="muted">${r.stores}</td>
         <td>${r.responses}</td>
-        <td><span class="pill ${band(pct(r.averageScore, s.maxScore))}">${r.averageScore}/${s.maxScore}</span></td></tr>`).join('') +
+        <td>${avgPill(r.averageScore, s.maxScore)}</td></tr>`).join('') +
       '</tbody></table>'
     : '<div class="empty">Nothing yet.</div>';
 
@@ -1146,8 +1198,8 @@ async function loadSummary(){
   head.innerHTML = s.responses
     ? `<div class="kpis">
          <div class="kpi"><div class="k">WALKS FINISHED</div><div class="v">${s.responses}</div></div>
-         <div class="kpi"><div class="k">AVERAGE SCORE</div>
-              <div class="v">${s.averageScore} <span class="muted" style="font-size:15px;">/ ${s.maxScore}</span></div></div>
+         ${scored ? `<div class="kpi"><div class="k">AVERAGE SCORE</div>
+              <div class="v">${s.averageScore} <span class="muted" style="font-size:15px;">/ ${s.maxScore}</span></div></div>` : ''}
          <div class="kpi"><div class="k">STORES WALKED</div><div class="v">${(s.stores || []).length}</div></div>
        </div>${sparkline(s.days || [], s.maxScore)}`
     : 'Nothing to summarize yet.';
@@ -1170,7 +1222,7 @@ async function loadSummary(){
     ? `<table><thead><tr><th>Area Coach</th><th>Stores</th><th>Walks</th><th>Average</th></tr></thead><tbody>` +
       s.coaches.map(c => `<tr class="openable" onclick="drillCoach('${jsq(c.coach)}','sum')">
         <td><span class="caret">▸</span>${esc(c.coach)}</td><td>${c.stores}</td><td>${c.responses}</td>
-        <td><span class="pill ${band(pct(c.averageScore, c.maxScore))}">${c.averageScore}/${c.maxScore}</span></td></tr>
+        <td>${avgPill(c.averageScore, c.maxScore)}</td></tr>
         <tr><td colspan="4" style="padding:0;border:none;"><div id="drill-sum-coach-${cssId(c.coach)}"></div></td></tr>`).join('') +
       '</tbody></table>'
     : '<div class="empty">Nothing yet.</div>';
@@ -1247,6 +1299,10 @@ function sparkline(days, maxScore){
 async function loadStores(){
   const s = await fetch('/api/audits/summary?' + query()).then(r => r.json());
 
+  const ans = s.answers && s.answers.walks.length ? s.answers : null;
+  cardOf('storeAnswers', !!ans);
+  document.getElementById('storeAnswers').innerHTML = ans ? answersByStore(ans) : '';
+
   const area = document.getElementById('byArea');
   if (!(s.areas || []).length){ area.className = 'empty'; area.textContent = 'Nothing yet.'; }
   else {
@@ -1255,7 +1311,7 @@ async function loadStores(){
       s.areas.map(r => `<tr class="openable" onclick="drillCoach('${jsq(r.area_coach)}','area')">
         <td><span class="caret">▸</span>${esc(r.area_coach)}</td>
         <td class="muted">${r.stores}</td><td>${r.responses}</td>
-        <td><span class="pill ${band(pct(r.averageScore, s.maxScore))}">${r.averageScore}/${s.maxScore}</span></td></tr>
+        <td>${avgPill(r.averageScore, s.maxScore)}</td></tr>
         <tr><td colspan="4" style="padding:0;border:none;"><div id="drill-area-coach-${cssId(r.area_coach)}"></div></td></tr>`).join('') +
       '</tbody></table>';
   }
@@ -1267,7 +1323,7 @@ async function loadStores(){
     s.stores.map(r => `<tr class="openable" onclick="drillStore('${jsq(r.store_number)}')">
       <td><span class="caret">▸</span>${esc(r.store_number)}${r.store_name ? ' <span class="muted">' + esc(r.store_name) + '</span>' : ''}</td>
       <td class="muted">${esc(r.area_coach || '—')}</td><td>${r.responses}</td>
-      <td><span class="pill ${band(pct(r.averageScore, s.maxScore))}">${r.averageScore}/${s.maxScore}</span></td></tr>
+      <td>${avgPill(r.averageScore, s.maxScore)}</td></tr>
       <tr><td colspan="4" style="padding:0;border:none;"><div id="drill-store-${cssId(r.store_number)}"></div></td></tr>`).join('') +
     '</tbody></table>';
 }
