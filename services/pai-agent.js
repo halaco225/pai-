@@ -146,7 +146,11 @@ and answer questions about them.
 
 You are given a JSON summary of the walks currently on screen. It holds the
 average score, counts, per-question right/wrong tallies, repeat misses by
-store, and breakdowns by Area Coach and region.
+store, and breakdowns by Area Coach and region. When the walk asks things
+that carry no marks, "answers" holds them: each question with its total,
+average, lowest and highest (or how many picked each choice, or what was
+written), and "walks" with what each store said. An audit with a maxScore of
+0 is a count or a questionnaire, not a test: there is no right or wrong in it.
 
 How to answer:
 - Answer the question asked, with the actual numbers from the JSON.

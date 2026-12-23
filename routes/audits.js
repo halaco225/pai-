@@ -33,7 +33,7 @@ const { requireAuth, requireRole, requireTemplateEditor,
 const { visibleStores, canSee } = require('../services/rc-scope');
 const { USER_ROSTER } = require('./auth');
 const insights = require('../services/audit-insights');
-const { buildWorkbook, unscoredAnswers, headOf } = require('../services/audit-export');
+const { buildWorkbook, unscoredAnswers, headOf, answerTable } = require('../services/audit-export');
 const video = require('../services/audit-video');
 const agent = require('../services/pai-agent');
 const claude = require('../services/claude');
@@ -750,6 +750,11 @@ async function summarise(req, res) {
 
   const read = insights.build(rows, graded, assignments);
 
+  // The counts, the picks and the written answers that carry no marks. Null
+  // on a walk that is all marks.
+  const answers = answerTable(
+    await templates.getTemplate(req.query.auditId || DEFAULT_AUDIT), rows, assignments);
+
   return {
     rows, assignments, graded,
     // Who this viewer may see, carried through so a caller can list stores
@@ -757,6 +762,8 @@ async function summarise(req, res) {
     stores: scoped.stores, everywhere: scoped.everywhere,
     summary: {
       responses: rows.length,
+      // Early in the bundle: Ask P.AI is handed the first 60k characters.
+      answers,
       averageScore: read.averageScore,
       maxScore: read.maxScore,
       questions: read.questions,

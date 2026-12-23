@@ -14,7 +14,7 @@
 // filter and pivot. Everything after it is a cut of the same answers.
 
 const ExcelJS = require('exceljs');
-const { whoAndWhere, visible } = require('./audits');
+const { whoAndWhere, visible, isScored } = require('./audits');
 
 const TEXTY = new Set(['text', 'longtext']);
 const CHOICE = new Set(['single', 'multi']);
@@ -124,6 +124,56 @@ function unscoredAnswers(def, row, results = []) {
     .filter(q => !marked.has(q.n) && q.type !== 'photo' && q.type !== 'video'
       && visible(q, row.answers || {}))
     .map(q => ({ n: q.n, title: q.title, said: cellOf(q, row) }));
+}
+
+/**
+ * What every walk answered to the questions the score does not cover: each
+ * question added up, and each walk as a row.
+ *
+ * Summary and By store were built from the marks, so a count audit showed how
+ * many walks came back and "0/0" beside each, and not one of the counts.
+ *
+ * The rows are left out for a form that never asked who or where. In a group
+ * that size a row per person, in the order they answered, is close to a name.
+ */
+function answerTable(def, rows, assignments = {}) {
+  if (!def) return null;
+  const { nameQ, storeQ } = whoAndWhere(def);
+  // On a scored walk the first written answer is the "top 3 fixes", which
+  // the response page already shows under its own heading.
+  const fixesQ = def.questions.some(isScored) ? def.questions.find(q => q.type === 'longtext') : null;
+  const questions = def.questions.filter(q => !isScored(q) && q !== nameQ && q !== storeQ
+    && q !== fixesQ && q.type !== 'photo' && q.type !== 'video');
+  if (!questions.length) return null;
+
+  const cells = rows.map(row => Object.fromEntries(questions.map(q => [q.n, cellOf(q, row)])));
+
+  return {
+    questions: questions.map(q => {
+      const out = { n: q.n, title: q.title, type: q.type };
+      if (q.type === 'number' || q.type === 'scale') {
+        const nums = cells.map(c => c[q.n]).filter(v => typeof v === 'number');
+        const total = nums.reduce((a, b) => a + b, 0);
+        Object.assign(out, { count: nums.length, total: +total.toFixed(2),
+          average: nums.length ? +(total / nums.length).toFixed(1) : null,
+          low: nums.length ? Math.min(...nums) : null,
+          high: nums.length ? Math.max(...nums) : null });
+      } else if (CHOICE.has(q.type)) {
+        const picked = rows.flatMap(row => labelsOf(q, answerFor(row, q)));
+        out.choices = (q.choices || []).map(label => ({ label, count: picked.filter(p => p === label).length }));
+      } else if (TEXTY.has(q.type)) {
+        out.texts = rows.map((row, i) => ({ store: storeQ ? String(row.store_number || '') : '', text: cells[i][q.n] }))
+          .filter(t => t.text !== '');
+      }
+      return out;
+    }),
+    walks: !storeQ ? [] : rows.map((row, i) => {
+      const s = assignments[row.store_number] || {};
+      return { id: row.id, at: row.created_at, name: row.respondent_name || '',
+        store_number: row.store_number || '', store_name: s.store_name || '',
+        area_coach: s.area_coach || '', cells: cells[i] };
+    }),
+  };
 }
 
 /**
@@ -434,4 +484,4 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
   return book;
 }
 
-module.exports = { buildWorkbook, numOf, splitTitle, cellOf, numericQuestions, unscoredAnswers, headOf };
+module.exports = { buildWorkbook, numOf, splitTitle, cellOf, numericQuestions, unscoredAnswers, headOf, answerTable };
