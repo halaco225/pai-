@@ -138,12 +138,15 @@ describe('the workbook', () => {
   test('the answers are in the first sheet, ratings as numbers', async () => {
     const sheet = (await reopen()).getWorksheet('Responses');
     const cols = head(sheet);
-    const q9 = cols.indexOf('Q9') + 1;
-    const q14 = cols.indexOf('Q14') + 1;
+    const at = n => cols.findIndex(c => String(c).startsWith(`Q${n}: `)) + 1;
+    const q9 = at(9);
+    const q14 = at(14);
+    // The heading says what the column is asking, not only its number.
+    expect(cols[q9 - 1]).toBe('Q9: ' + def.questions.find(q => q.n === 9).title.replace(/\s+/g, ' ').trim());
     expect(sheet.getRow(2).getCell(q9).value).toBe(4);       // "4"
     expect(sheet.getRow(2).getCell(q14).value).toBe('N/A');  // no number in it
 
-    const q68 = cols.indexOf('Q68') + 1;
+    const q68 = at(68);
     expect(sheet.getRow(2).getCell(q68).value)
       .toBe('Hands-on training; Guides in Spanish');
     // Not asked: the third walk ended on Never for HR, so its leftover HR

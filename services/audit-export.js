@@ -57,6 +57,14 @@ function answerFor(row, q) {
 const indexes = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v])
   .map(Number).filter(Number.isInteger);
 
+/**
+ * The heading of a question's column: its number and what it asks.
+ *
+ * "Q4" alone sends whoever opened the sheet to another tab to find out what
+ * the column is. The number stays in front so the other sheets still tie up.
+ */
+const headOf = q => `Q${q.n}: ${String(q.title || '').replace(/\s+/g, ' ').trim()}`;
+
 /** The labels a choice answer picked, in the order the question lists them. */
 function labelsOf(q, given) {
   const choices = q.choices || [];
@@ -204,8 +212,9 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
     ...(storeQ ? [whoLabel, 'Store name', 'Area Coach'] : []),
     ...(isScored ? ['Score', 'Out of'] : []), 'Version'];
   const sheet = book.addWorksheet('Responses');
-  sheet.addRow([...meta, ...questions.map(q => `Q${q.n}`)]);
+  sheet.addRow([...meta, ...questions.map(headOf)]);
   bold(sheet);
+  sheet.getRow(1).alignment = { wrapText: true, vertical: 'top' };
 
   rows.forEach((row, i) => {
     const s = assignments[row.store_number] || {};
@@ -234,7 +243,7 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
   });
 
   filterable(sheet, meta.length + questions.length);
-  sheet.columns.forEach((col, i) => { col.width = i < meta.length ? 16 : 13; });
+  sheet.columns.forEach((col, i) => { col.width = i < meta.length ? 16 : 26; });
 
   // ── Questions: the wording the Q columns stand for ────────────────────────
   const key = book.addWorksheet('Questions');
@@ -425,4 +434,4 @@ function buildWorkbook({ def, rows, graded = [], assignments = {} }) {
   return book;
 }
 
-module.exports = { buildWorkbook, numOf, splitTitle, cellOf, numericQuestions, unscoredAnswers };
+module.exports = { buildWorkbook, numOf, splitTitle, cellOf, numericQuestions, unscoredAnswers, headOf };
