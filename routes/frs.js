@@ -420,11 +420,13 @@ router.post('/upload/other', uploader, wrap(async (req, res) => {
     const rulesSkipped = [];
     for (const [i, col] of applied.columns.entries()) {
       const { dir, threshold } = mapping.columns[i];
-      const wantsRule = DIRS.includes(dir) && typeof threshold === 'number' && Number.isFinite(threshold);
-      const existing = wantsRule ? await db.getMetric(col.key) : null;
+      const asked = (dir !== null && dir !== undefined && dir !== '') || (threshold !== null && threshold !== undefined && threshold !== '');
+      const whole = DIRS.includes(dir) && typeof threshold === 'number' && Number.isFinite(threshold);
+      const existing = whole ? await db.getMetric(col.key) : null;
       await db.ensureMetric(col.key, col.label, 'extra', { year: week.year, period: week.period });
-      if (!wantsRule) continue;
-      if (mayRule && (!existing || !existing.dir)) await db.updateThreshold(col.key, { dir, threshold, active: existing ? existing.active !== false : true });
+      if (!asked) continue;
+      // Half a rule (a direction with no number, or the reverse) is never applied.
+      if (whole && mayRule && (!existing || !existing.dir)) await db.updateThreshold(col.key, { dir, threshold, active: existing ? existing.active !== false : true });
       else rulesSkipped.push(col.label);
     }
     const r = await loadParsed({

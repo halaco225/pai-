@@ -20,16 +20,18 @@ test('initFrsDB creates the seven tables and seeds without resetting thresholds'
   expect(sqls().some(s => s.includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
 });
 
-// An existing database keeps its old sorts; the new row's sort ties with the row it was
-// placed before (turn_lt1), and ORDER BY sort, metric_key puts avg_prod_time first.
-test('initFrsDB seeds avg_prod_time on an existing database, just after Avg Make Time', async () => {
+// On an existing database DO NOTHING inserts only the new key; the rows above it
+// keep the sorts they were seeded with, so it lands right after Avg Make Time.
+test('initFrsDB seeds avg_prod_time without disturbing the rows before it', async () => {
+  const { METRICS } = require('../services/frs-metrics');
   await frs.initFrsDB();
   const seeds = q.mock.calls.filter(c => /INSERT INTO frs_metrics/.test(c[0]));
-  const make = seeds.find(c => c[1][0] === 'avg_make_time')[1];
-  const prod = seeds.find(c => c[1][0] === 'avg_prod_time');
-  expect(prod[0]).toContain('ON CONFLICT (metric_key) DO NOTHING');
-  expect(prod[1]).toEqual(['avg_prod_time', 'Avg Prod Time', 'bottom', make[3] + 1, null, null]);
-  expect('avg_prod_time' < 'turn_lt1').toBe(true);
+  expect(seeds.every(c => c[0].includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
+  const at = seeds.findIndex(c => c[1][0] === 'avg_prod_time');
+  expect(seeds[at][1]).toEqual(['avg_prod_time', 'Avg Prod Time', 'bottom', at, null, null]);
+  expect(seeds[at - 1][1].slice(0, 4)).toEqual(['avg_make_time', 'Avg Make Time', 'bottom', at - 1]);
+  // Every row before it is seeded exactly as it was before the new row existed.
+  expect(seeds.slice(0, at).map(c => c[1][3])).toEqual(METRICS.slice(0, at).map((_, i) => i));
 });
 
 test('claimReminder is false when the coach already has a row', async () => {
@@ -64,11 +66,17 @@ test('ensureMetric cuts the key to 60 and the label to 80, the column widths', a
   expect([key.length, label.length, block]).toEqual([60, 80, 'top']);
 });
 
-test('ensureMetric with a period scope writes fiscal_year and period', async () => {
+test('ensureMetric with a period scope writes fiscal_year and period; another period widens it to every period', async () => {
   await frs.ensureMetric('x_extra_cheese', 'Cheese', 'extra', { year: 2026, period: 13 });
   const [sql, args] = q.mock.calls[0];
-  expect(sql).toMatch(/INSERT INTO frs_metrics \(metric_key, label, block, sort, fiscal_year, period\)/);
-  expect(sql).toContain('ON CONFLICT (metric_key) DO NOTHING');
+  expect(sql).toBe(
+    `INSERT INTO frs_metrics (metric_key, label, block, sort, fiscal_year, period)
+       VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics),$4,$5)
+       ON CONFLICT (metric_key) DO UPDATE SET fiscal_year = NULL, period = NULL
+       WHERE frs_metrics.fiscal_year IS NOT NULL
+         AND (frs_metrics.fiscal_year, frs_metrics.period) IS DISTINCT FROM (EXCLUDED.fiscal_year, EXCLUDED.period)`);
+  // A conflict touches nothing but the scope: no label, rule, sort, block or input type.
+  expect(sql.split('DO UPDATE SET')[1]).not.toMatch(/label|dir|threshold|sort|block|input_type|active/);
   expect(args).toEqual(['x_extra_cheese', 'Cheese', 'extra', 2026, 13]);
 });
 

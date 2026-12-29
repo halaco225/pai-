@@ -216,15 +216,19 @@ async function addPeriodColumn({ year, period, label, inputType, createdBy }) {
   return toMetric(rows[0]);
 }
 
-// scope { year, period }: the column belongs to that period only, as addPeriodColumn's do.
-// An existing key is left as it is.
+// scope { year, period }: a new column belongs to that period only, as addPeriodColumn's do.
+// The same key loaded in a different period becomes an every-period column, so it keeps
+// its name, rule and history; a conflict changes only the scope, never anything else.
 async function ensureMetric(key, label, block, scope) {
   const p = getPool();
   if (!p) return null;
   if (scope) {
     await p.query(
       `INSERT INTO frs_metrics (metric_key, label, block, sort, fiscal_year, period)
-       VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics),$4,$5) ON CONFLICT (metric_key) DO NOTHING`,
+       VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics),$4,$5)
+       ON CONFLICT (metric_key) DO UPDATE SET fiscal_year = NULL, period = NULL
+       WHERE frs_metrics.fiscal_year IS NOT NULL
+         AND (frs_metrics.fiscal_year, frs_metrics.period) IS DISTINCT FROM (EXCLUDED.fiscal_year, EXCLUDED.period)`,
       [String(key).slice(0, 60), String(label).slice(0, 80), block, scope.year, scope.period]);
     return { key };
   }

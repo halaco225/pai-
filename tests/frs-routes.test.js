@@ -47,9 +47,15 @@ const regionX = { username: 'regionx', name: 'Region X', role: 'rdo', scope: { t
 const sv = (storeId, metricKey, num) => ({ rowType: 'store', rowKey: storeId, storeId, rowOrder: 1, metricKey, num, text: null, source: 'frs' });
 const flag = (over = {}) => ({ id: FLAG_ID, weekStart: WEEK, storeId: '000001', metricKey: 'rgm_hours', origin: 'auto', status: 'waiting', commentCount: 0, ...over });
 
+// The routes remove their temp file in a finally, after the reply: checking the unlink
+// call (which still really removes it) does not race the disk.
+const realUnlink = fs.unlink;
+const removed = p => expect(fs.unlink).toHaveBeenCalledWith(p, expect.any(Function));
+
 let errSpy;
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.spyOn(fs, 'unlink').mockImplementation(realUnlink);
   mockUser = coachA;
   db.getAssignments.mockResolvedValue(assignments);
   db.getValues.mockResolvedValue([sv('000001', 'rgm_hours', 40), sv('000002', 'rgm_hours', 40), sv('000003', 'rgm_hours', 40)]);
@@ -212,7 +218,7 @@ describe('POST /upload', () => {
     const res = await upload({ kind: 'frs', weekStart: WEEK });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Not an FRS export');
-    expect(fs.existsSync(parseFrsFile.mock.calls[0][0])).toBe(false);
+    removed(parseFrsFile.mock.calls[0][0]);
   });
 
   test('a file that is not a spreadsheet -> 400', async () => {
@@ -247,7 +253,7 @@ describe('POST /upload', () => {
     expect(db.upsertValues).not.toHaveBeenCalled();
     expect(db.saveWeekLoad).not.toHaveBeenCalled();
     expect(db.ensureMetric).not.toHaveBeenCalled();
-    expect(fs.existsSync(parseFrsFile.mock.calls[0][0])).toBe(false);
+    removed(parseFrsFile.mock.calls[0][0]);
   });
 
   test('speed upload uses the speed parser', async () => {
@@ -304,7 +310,7 @@ describe('other file', () => {
         ],
       });
       nothingWritten();
-      expect(fs.existsSync(readRows.mock.calls[0][0])).toBe(false);
+      removed(readRows.mock.calls[0][0]);
     });
 
     test('no instructions: suggest is never called', async () => {
@@ -398,7 +404,7 @@ describe('other file', () => {
       expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'other', weekStart: WEEK, fileName: 'cheese.xlsx', loadedBy: 'regionx' }));
       expect(db.ensureMetric.mock.invocationCallOrder[0]).toBeLessThan(db.upsertValues.mock.invocationCallOrder[0]);
       expect(res.body).toMatchObject({ storeCount: 2, columns: [{ key: 'x_extra_cheese', label: 'Cheese' }], rulesSkipped: [], unassigned: [] });
-      expect(fs.existsSync(readRows.mock.calls[0][0])).toBe(false);
+      removed(readRows.mock.calls[0][0]);
     });
 
     test('a key sent in the mapping is ignored', async () => {
@@ -439,12 +445,30 @@ describe('other file', () => {
       expect(res.body.rulesSkipped).toEqual(['Cheese']);
     });
 
-    test('a rule that is not a rule (bad dir or no number) is no rule', async () => {
+    test('half a rule (a dir with no number, or a number with no dir) is not applied, and is listed', async () => {
       mockUser = admin;
-      const res = await confirm(cheese({ dir: 'sideways', threshold: 2 }));
-      await confirm(cheese({ dir: 'above', threshold: 'lots' }));
+      for (const half of [{ dir: 'above', threshold: null }, { dir: 'above', threshold: 'lots' }, { dir: null, threshold: 2 }, { dir: 'sideways', threshold: 2 }]) {
+        const res = await confirm(cheese(half));
+        expect(res.body.rulesSkipped).toEqual(['Cheese']);
+      }
       expect(db.updateThreshold).not.toHaveBeenCalled();
-      expect(res.body.rulesSkipped).toEqual([]);
+    });
+
+    test('no rule at all is not listed', async () => {
+      mockUser = admin;
+      expect((await confirm(cheese())).body.rulesSkipped).toEqual([]);
+    });
+
+    test('the same name loaded again in another period: scoped to the new period, its rule kept and listed', async () => {
+      mockUser = admin;
+      const P12 = '2026-11-03';
+      db.getMetric.mockResolvedValue({ metricKey: 'x_extra_cheese', dir: 'below', threshold: 1, active: true, fiscalYear: 2026, period: 13 });
+      const res = await confirm(cheese({ dir: 'above', threshold: 2 }), { weekStart: P12 });
+      expect(res.status).toBe(200);
+      expect(db.ensureMetric).toHaveBeenCalledWith('x_extra_cheese', 'Cheese', 'extra', { year: 2026, period: 12 });
+      expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ weekStart: P12, period: 12, kind: 'other' }));
+      expect(db.updateThreshold).not.toHaveBeenCalled();
+      expect(res.body.rulesSkipped).toEqual(['Cheese']);
     });
   });
 });

@@ -40,6 +40,9 @@ describe('propose', () => {
     expect(p.columns.map(c => c.header)).toEqual(['Name', 'Score']);
   });
 
+  test('store numbers from the very first row, with no header above them -> refused', () =>
+    expect(() => propose([['000001', 1], ['000002', 2]], KNOWN)).toThrow('No header row above the store numbers'));
+
   test('no store numbers anywhere -> refused', () =>
     expect(() => propose([['A', 'B'], ['x', 1], ['y', 2]], KNOWN)).toThrow('No store numbers found in that file'));
 

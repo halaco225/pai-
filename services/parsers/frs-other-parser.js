@@ -26,6 +26,7 @@ function findStoreColumn(rows, known) {
     if (hits && (!best || hits > best.hits)) best = { hits, headerRow: first - 1, storeCol: c };
   }
   if (!best) throw new Error('No store numbers found in that file');
+  if (best.headerRow < 0) throw new Error('No header row above the store numbers');
   return { headerRow: best.headerRow, storeCol: best.storeCol };
 }
 
