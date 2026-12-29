@@ -137,3 +137,57 @@ test('countImportedComments counts imported comments of one week; 0 with no pool
   getPool.mockReturnValue(null);
   expect(await frs.countImportedComments('2026-12-01')).toBe(0);
 });
+
+describe('getCommentHistory', () => {
+  const row = (n, over = {}) => ({
+    id: `c${n}`, flag_id: 'f1', week_start: '2026-12-15', store_id: '000001', metric_key: 'rgm_hours', status: 'answered',
+    author_name: 'Coach A', body: `note ${n}`, written_at: `2026-12-2${n}T10:00:00.000000Z`, imported: false, ...over,
+  });
+
+  test('newest first, joined to its flag, camelCase, no username', async () => {
+    q.mockResolvedValueOnce({ rows: [row(2), row(1, { imported: true })] });
+    const r = await frs.getCommentHistory({ storeIds: null });
+    expect(q.mock.calls[0][0]).toMatch(/FROM frs_comments c JOIN frs_flags f ON f\.id = c\.flag_id/);
+    expect(q.mock.calls[0][0]).toMatch(/ORDER BY c\.written_at DESC/);
+    expect(q.mock.calls[0][0]).not.toMatch(/ANY|WHERE/);
+    expect(r.more).toBe(false);
+    expect(r.comments[0]).toEqual({
+      id: 'c2', flagId: 'f1', weekStart: '2026-12-15', storeId: '000001', metricKey: 'rgm_hours', status: 'answered',
+      authorName: 'Coach A', body: 'note 2', writtenAt: '2026-12-22T10:00:00.000000Z', imported: false,
+    });
+    expect(r.comments[1].imported).toBe(true);
+  });
+
+  test('stores are filtered in SQL with a parameter, never by string', async () => {
+    await frs.getCommentHistory({ storeIds: ['000001', '000002'] });
+    expect(q.mock.calls[0][0]).toMatch(/f\.store_id = ANY\(\$1\)/);
+    expect(q.mock.calls[0][1][0]).toEqual(['000001', '000002']);
+  });
+
+  test('an empty store list returns nothing and does not query', async () => {
+    expect(await frs.getCommentHistory({ storeIds: [] })).toEqual({ comments: [], more: false });
+    expect(q).not.toHaveBeenCalled();
+  });
+
+  test('before pages with a strict less-than on written_at', async () => {
+    await frs.getCommentHistory({ storeIds: null, before: '2026-12-20T00:00:00.000000Z' });
+    expect(q.mock.calls[0][0]).toMatch(/c\.written_at < \$1/);
+    expect(q.mock.calls[0][1][0]).toBe('2026-12-20T00:00:00.000000Z');
+  });
+
+  test('limit is capped at 200, defaults to 100, and one extra row says there is more', async () => {
+    await frs.getCommentHistory({ storeIds: null, limit: 5000 });
+    expect(q.mock.calls[0][1]).toEqual([201]);
+    await frs.getCommentHistory({ storeIds: null });
+    expect(q.mock.calls[1][1]).toEqual([101]);
+    q.mockResolvedValueOnce({ rows: [row(3), row(2), row(1)] });
+    const r = await frs.getCommentHistory({ storeIds: null, limit: 2 });
+    expect(r.comments.map(c => c.id)).toEqual(['c3', 'c2']);
+    expect(r.more).toBe(true);
+  });
+
+  test('no pool gives an empty page', async () => {
+    getPool.mockReturnValue(null);
+    expect(await frs.getCommentHistory({ storeIds: null })).toEqual({ comments: [], more: false });
+  });
+});

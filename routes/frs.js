@@ -154,6 +154,18 @@ router.get('/cell', wrap(async (req, res) => {
   res.json({ history: await db.getCellHistory(storeId, req.query.metricKey, 26) });
 }));
 
+// Every comment in the user's scope, newest first; `before` is the last row's writtenAt.
+router.get('/comments', wrap(async (req, res) => {
+  const { storeId: sid, before, limit } = req.query;
+  const one = sid === undefined ? null : storeOf(sid);
+  if (sid !== undefined && !one) return fail(res, 400, 'Unknown store');
+  if (before !== undefined && !(typeof before === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(before) && !isNaN(Date.parse(before)))) return fail(res, 400, 'Bad date');
+  const stores = access.storesFor(req.session.user, await db.getAssignments());
+  if (one && !stores.has(one)) return fail(res, 403, 'Not your store');
+  const n = Math.floor(Number(limit));
+  res.json(await db.getCommentHistory({ storeIds: one ? [one] : [...stores], before, limit: Number.isFinite(n) ? n : undefined }));
+}));
+
 router.post('/comment', wrap(async (req, res) => {
   const b = req.body || {};
   const week = weekOf(b.weekStart);

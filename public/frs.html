@@ -13,7 +13,7 @@
   .week-nav { display: flex; align-items: center; gap: 8px; }
   .week-label { font-size: 16px; font-weight: 800; color: var(--text-primary); }
   .week-range { font-size: 12px; color: var(--text-secondary); }
-  .view-toggle { display: flex; gap: 6px; }
+  .view-toggle { display: flex; flex-wrap: wrap; gap: 6px; }
   .view-toggle .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--text-primary); background: var(--surface-3); }
   .load-notes { list-style: none; margin: 0 0 16px; padding: 0; font-size: 12px; color: var(--text-secondary); }
   .load-notes li { margin: 2px 0; }
@@ -67,6 +67,13 @@
   .open-card .what { font-size: 14px; font-weight: 700; color: var(--text-primary); }
   .open-card .val { font-size: 13px; color: var(--text-secondary); }
   .empty { color: var(--text-secondary); font-size: 14px; padding: 20px 0; }
+  .hist-filter { margin: 0 0 8px; }
+  .hist-item { display: block; width: 100%; box-sizing: border-box; text-align: left; font: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; color: var(--text-primary); cursor: pointer; }
+  .hist-item:hover { background: var(--surface-3); }
+  .hist-item .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--text-secondary); }
+  .hist-item .what { font-weight: 700; color: var(--text-primary); }
+  .hist-item .text { margin-top: 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .hist-tag { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 4px; background: var(--surface-3); color: var(--text-primary); }
 
   details.frs-admin { margin-top: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
   details.frs-admin summary { cursor: pointer; font-weight: 700; color: var(--text-primary); }
@@ -130,6 +137,7 @@
         <div class="view-toggle" role="group" aria-label="View">
           <button class="btn btn-ghost" id="viewSheet" type="button" aria-pressed="true">Sheet</button>
           <button class="btn btn-ghost" id="viewOpen" type="button" aria-pressed="false">Open items</button>
+          <button class="btn btn-ghost" id="viewHistory" type="button" aria-pressed="false">Comment history</button>
         </div>
         <button class="btn btn-secondary" id="remindBtn" type="button" hidden>Remind coaches</button>
       </div>
@@ -197,6 +205,8 @@
   let openItems = [];    // GET /open
   let view = 'sheet';
   let panel = null;      // { storeId, metricKey, history }
+  let hist = { comments: [], more: false, storeId: '', loaded: false };  // GET /comments, pages appended
+  let histSeq = 0;       // the latest history read; an older answer is dropped
 
   const $ = id => document.getElementById(id);
 
@@ -347,7 +357,7 @@
     if (can.upload && data) $('colFor').textContent = `For every week of P${data.week.period} ${data.week.year}.`;
 
     const v = $('view');
-    v.replaceChildren(view === 'open' ? renderOpen() : renderSheet());
+    v.replaceChildren(view === 'open' ? renderOpen() : view === 'history' ? renderHistory() : renderSheet());
     renderPanel();
 
     document.querySelectorAll('textarea[data-draft]').forEach(t => { if (drafts[t.dataset.draft]) t.value = drafts[t.dataset.draft]; });
@@ -363,6 +373,7 @@
     $('weekRange').textContent = w ? `${w.weekStart} to ${w.weekEnd}` : '';
     $('viewSheet').setAttribute('aria-pressed', String(view === 'sheet'));
     $('viewOpen').setAttribute('aria-pressed', String(view === 'open'));
+    $('viewHistory').setAttribute('aria-pressed', String(view === 'history'));
     $('viewOpen').textContent = `Open items (${openItems.length})`;
     $('remindBtn').hidden = !(data && data.can.remind);
     $('remindBtn').disabled = !(data && data.coachesToRemind);
@@ -451,6 +462,69 @@
         el('div', { class: 'frs-field' }, el('label', { for: id }, 'Your comment'), box),
         el('div', { class: 'frs-field' },
           commentButton('Save', box, { weekStart: it.weekStart, storeId: it.storeId, metricKey: it.metricKey }))));
+    }
+    return out;
+  }
+
+  // ── Comment history ───────────────────────────────────────────────────────
+  // Reads one page; `more` appends the next page after the last row shown.
+  async function loadComments(more) {
+    const seq = ++histSeq;
+    const q = new URLSearchParams();
+    if (hist.storeId) q.set('storeId', hist.storeId);
+    if (more && hist.comments.length) q.set('before', hist.comments[hist.comments.length - 1].writtenAt);
+    try {
+      const page = await api('/comments' + (q.toString() ? '?' + q : ''));
+      if (seq !== histSeq) return;
+      hist.comments = more ? hist.comments.concat(page.comments) : page.comments;
+      hist.more = page.more;
+      hist.loaded = true;
+      showError('');
+    } catch (e) { if (seq === histSeq) showError(e.message); }
+    if (view === 'history') render();
+  }
+
+  // A row opens that cell in its own week. If the week will not load the error
+  // line shows and the list stays.
+  async function openComment(c) {
+    await selectWeek(c.weekStart);
+    if (shownWeek() === c.weekStart && rowOf(c.storeId)) await openPanel(c.storeId, c.metricKey);
+  }
+
+  function renderHistory() {
+    const stores = data ? data.rows.filter(r => r.rowType === 'store') : [];
+    const pick = el('select', { id: 'histStore', onchange: e => { hist.storeId = e.target.value; loadComments(false); } },
+      el('option', { value: '' }, 'All stores'),
+      stores.map(r => el('option', { value: r.storeId, selected: r.storeId === hist.storeId }, r.label)));
+    const out = el('div', null, el('div', { class: 'hist-filter' }, el('label', { for: 'histStore', class: 'sr-only' }, 'Store'), pick));
+    if (!hist.loaded) { out.append(el('p', { class: 'empty' }, 'Loading...')); return out; }
+    if (!hist.comments.length) { out.append(el('p', { class: 'empty' }, 'No comments yet.')); return out; }
+    const byWeek = new Map();
+    for (const c of hist.comments) {
+      if (!byWeek.has(c.weekStart)) byWeek.set(c.weekStart, []);
+      byWeek.get(c.weekStart).push(c);
+    }
+    for (const [ws, list] of byWeek) {
+      const w = weeks.find(x => x.weekStart === ws);
+      const group = el('section', { class: 'open-week' }, el('h2', null, `${(w && spaced(w.label)) || ws} (week of ${ws})`));
+      for (const c of list) {
+        const m = metricOf(c.metricKey);
+        group.append(el('button', { type: 'button', class: 'hist-item', onclick: () => openComment(c) },
+          el('div', { class: 'meta' },
+            el('span', null, fmtDate(c.writtenAt)),
+            el('span', { class: 'what' }, `${c.storeId} · ${m ? m.label : c.metricKey}`),
+            el('span', null, c.authorName),
+            c.imported && el('span', { class: 'hist-tag' }, 'imported')),
+          el('div', { class: 'text' }, c.body)));
+      }
+      out.append(group);
+    }
+    if (hist.more) {
+      const btn = el('button', { type: 'button', class: 'btn btn-secondary', onclick: async () => {
+        btn.disabled = true;
+        try { await loadComments(true); } finally { btn.disabled = false; }
+      } }, 'Show older');
+      out.append(btn);
     }
     return out;
   }
@@ -723,6 +797,7 @@
   });
   $('viewSheet').addEventListener('click', () => { view = 'sheet'; render(); });
   $('viewOpen').addEventListener('click', () => { view = 'open'; render(); });
+  $('viewHistory').addEventListener('click', () => { view = 'history'; render(); loadComments(false); });
   for (const id of ['upFrs', 'upSpeed', 'upHutbot']) $(id).addEventListener('change', e => uploadFile(e.target));
   $('pullBtn').addEventListener('click', pullFrs);
   $('colAdd').addEventListener('click', addColumn);

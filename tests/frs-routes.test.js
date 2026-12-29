@@ -732,3 +732,59 @@ describe('POST /pull', () => {
     expect((await request(app).get(`/api/frs/week/${WEEK}`)).body.lastPull).toEqual({ ok: false, message: 'Exec failed 400', at: '2026-12-29T14:00:00.000Z' });
   });
 });
+
+describe('GET /comments', () => {
+  const page = { comments: [{ id: 'c1', storeId: '000001', body: 'Short a manager' }], more: true };
+  const vp = { username: 'vpone', name: 'VP One', role: 'vp', scope: { type: 'vp', vp_name: 'VP One', region_coaches: ['Region X', 'Region Y'] } };
+  beforeEach(() => db.getCommentHistory.mockResolvedValue(page));
+  const ids = () => [...db.getCommentHistory.mock.calls[0][0].storeIds].sort();
+
+  test('coach A is read with only their own stores, and gets the page back', async () => {
+    const res = await request(app).get('/api/frs/comments');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(page);
+    expect(ids()).toEqual(['000001']);
+  });
+
+  test('a vp is read across every store', async () => {
+    mockUser = vp;
+    await request(app).get('/api/frs/comments');
+    expect(ids()).toEqual(['000001', '000002', '000003']);
+  });
+
+  test('coach A asking for another store -> 403 and nothing read', async () => {
+    const res = await request(app).get('/api/frs/comments').query({ storeId: '000002' });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: 'Not your store' });
+    expect(db.getCommentHistory).not.toHaveBeenCalled();
+  });
+
+  test('a store in scope narrows the read to it; an unreadable id -> 400', async () => {
+    mockUser = regionX;
+    await request(app).get('/api/frs/comments').query({ storeId: '00001' });
+    expect(ids()).toEqual(['000001']);
+    db.getCommentHistory.mockClear();
+    expect((await request(app).get('/api/frs/comments').query({ storeId: 'abc' })).status).toBe(400);
+    expect(db.getCommentHistory).not.toHaveBeenCalled();
+  });
+
+  test('a user with no scope reads no stores', async () => {
+    mockUser = { username: 'x', name: 'X', role: 'area_coach', scope: null };
+    db.getCommentHistory.mockResolvedValue({ comments: [], more: false });
+    const res = await request(app).get('/api/frs/comments');
+    expect(res.body).toEqual({ comments: [], more: false });
+    expect(ids()).toEqual([]);
+  });
+
+  test('before and limit are passed on; a bad date -> 400; a non-number limit uses the default', async () => {
+    await request(app).get('/api/frs/comments').query({ before: '2026-12-20T10:00:00.123456Z', limit: '500' });
+    expect(db.getCommentHistory.mock.calls[0][0]).toMatchObject({ before: '2026-12-20T10:00:00.123456Z', limit: 500 });
+    await request(app).get('/api/frs/comments').query({ limit: 'lots' });
+    expect(db.getCommentHistory.mock.calls[1][0].limit).toBeUndefined();
+    db.getCommentHistory.mockClear();
+    const bad = await request(app).get('/api/frs/comments').query({ before: 'yesterday' });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toEqual({ error: 'Bad date' });
+    expect(db.getCommentHistory).not.toHaveBeenCalled();
+  });
+});

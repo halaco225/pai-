@@ -382,6 +382,33 @@ async function getCellHistory(storeId, metricKey, limit) {
   });
 }
 
+// Every comment, newest first, with its cell. storeIds null = every store. One row more
+// than asked for says there is another page. written_at comes back as text with its
+// microseconds so `before` (the last row's value) pages without skipping a row.
+async function getCommentHistory({ storeIds = null, before, limit } = {}) {
+  const p = getPool();
+  if (!p || (storeIds && !storeIds.length)) return { comments: [], more: false };
+  const n = Math.min(Number.isInteger(limit) && limit > 0 ? limit : 100, 200);
+  const args = [], where = [];
+  if (storeIds) { args.push(storeIds); where.push(`f.store_id = ANY($${args.length})`); }
+  if (before) { args.push(before); where.push(`c.written_at < $${args.length}`); }
+  args.push(n + 1);
+  const { rows } = await p.query(
+    `SELECT c.id, c.flag_id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.status,
+       c.author_name, c.body, c.imported,
+       to_char(c.written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS written_at
+     FROM frs_comments c JOIN frs_flags f ON f.id = c.flag_id
+     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+     ORDER BY c.written_at DESC, c.id DESC LIMIT $${args.length}`, args);
+  return {
+    comments: rows.slice(0, n).map(r => ({
+      id: r.id, flagId: r.flag_id, weekStart: r.week_start, storeId: r.store_id, metricKey: r.metric_key, status: r.status,
+      authorName: r.author_name, body: r.body, writtenAt: r.written_at, imported: r.imported,
+    })),
+    more: rows.length > n,
+  };
+}
+
 async function getAssignments() {
   const p = getPool();
   if (!p) return {};
@@ -416,5 +443,5 @@ module.exports = {
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
   setFlagFollowUp, clearFlagFollowUp, getReminder, getRemindedCoaches, claimReminder, setReminderFollowUp, deleteReminder,
-  addComment, countImportedComments, getCellHistory, getAssignments, getWinScores,
+  addComment, countImportedComments, getCellHistory, getCommentHistory, getAssignments, getWinScores,
 };
