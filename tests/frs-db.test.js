@@ -41,6 +41,22 @@ test('getAssignments keys on the normalised store id and skips bad ones', async 
   q.mockResolvedValueOnce({ rows: [{ store_id: 'S039382', store_name: 'A' }, { store_id: 'junk', store_name: 'B' }] });
   const a = await frs.getAssignments();
   expect(Object.keys(a)).toEqual(['039382']);
+  expect(a['039382'].store_id).toBe('039382');
+});
+
+test('getWinScores: latest on or before the week end, keyed on the normalised id', async () => {
+  q.mockResolvedValueOnce({ rows: [{ store_id: '1P039382', win_score: '70.5' }, { store_id: 'S039382', win_score: '81' }, { store_id: 'junk', win_score: '9' }] });
+  expect(await frs.getWinScores('2026-12-21')).toEqual({ '039382': 81 });
+  expect(q.mock.calls[0][0]).toMatch(/period_end_date <= \$1[\s\S]*ORDER BY period_end_date/);
+  expect(q.mock.calls[0][1]).toEqual(['2026-12-21']);
+  getPool.mockReturnValue(null);
+  await expect(frs.getWinScores('2026-12-21')).resolves.toEqual({});
+});
+
+test('getMetric returns one metric or null', async () => {
+  q.mockResolvedValueOnce({ rows: [{ metric_key: 'm', label: 'M', block: 'top', sort: 0, dir: null, threshold: null, active: true, input_type: null, fiscal_year: null, period: null }] });
+  expect((await frs.getMetric('m')).metricKey).toBe('m');
+  expect(await frs.getMetric('none')).toBeNull();
 });
 
 test('NUMERIC strings come back as numbers', async () => {

@@ -1,0 +1,331 @@
+// The FRS Review API against mocks only: no database, no spreadsheets. These pin
+// down who may do what, that scope comes from the session, and the upload flow.
+const express = require('express');
+const request = require('supertest');
+const fs = require('fs');
+
+let mockUser;
+jest.mock('../middleware/auth', () => ({
+  requireAuth: (req, res, next) => { req.session = { user: mockUser }; next(); },
+}));
+jest.mock('../routes/auth', () => ({
+  USER_ROSTER: [
+    { role: 'rdo', name: 'Region X', scope: { rc_name: 'Region X', area_coaches: ['Coach A', 'Coach B'] } },
+    { role: 'rdo', name: 'Region Y', scope: { rc_name: 'Region Y', area_coaches: ['Coach C'] } },
+  ],
+}));
+jest.mock('../services/frs-db');
+jest.mock('../services/parsers/frs-parser', () => ({ parseFrsFile: jest.fn() }));
+jest.mock('../services/parsers/frs-extras-parser', () => ({ parseSpeedFile: jest.fn(), parseRoutinesFile: jest.fn() }));
+
+const db = require('../services/frs-db');
+const { parseFrsFile } = require('../services/parsers/frs-parser');
+const { parseSpeedFile } = require('../services/parsers/frs-extras-parser');
+
+const app = express();
+app.use(express.json());
+app.use('/api/frs', require('../routes/frs'));
+
+const WEEK = '2026-12-15';
+const FLAG_ID = '11111111-1111-4111-8111-111111111111';
+const assignments = {
+  '000001': { store_id: '000001', store_name: 'Store One', area_coach: 'Coach A', region_coach: 'Region X', vp: 'VP One' },
+  '000002': { store_id: '000002', store_name: 'Store Two', area_coach: 'Coach B', region_coach: 'Region X', vp: 'VP One' },
+  '000003': { store_id: '000003', store_name: 'Store Three', area_coach: 'Coach C', region_coach: 'Region Y', vp: 'VP One' },
+};
+const coachA  = { username: 'coacha', name: 'Coach A', role: 'area_coach', scope: { type: 'area_coach', ac_name: 'Coach A' } };
+const regionX = { username: 'regionx', name: 'Region X', role: 'rdo', scope: { type: 'rdo', rc_name: 'Region X', area_coaches: ['Coach A', 'Coach B'] } };
+const sv = (storeId, metricKey, num) => ({ rowType: 'store', rowKey: storeId, storeId, rowOrder: 1, metricKey, num, text: null, source: 'frs' });
+const flag = (over = {}) => ({ id: FLAG_ID, weekStart: WEEK, storeId: '000001', metricKey: 'rgm_hours', origin: 'auto', status: 'waiting', commentCount: 0, ...over });
+
+let errSpy;
+beforeEach(() => {
+  jest.resetAllMocks();
+  mockUser = coachA;
+  db.getAssignments.mockResolvedValue(assignments);
+  db.getValues.mockResolvedValue([sv('000001', 'rgm_hours', 40), sv('000002', 'rgm_hours', 40), sv('000003', 'rgm_hours', 40)]);
+  db.getMetrics.mockResolvedValue([{ metricKey: 'rgm_hours', label: 'RGM Hours', dir: 'below', threshold: 47, active: true, inputType: null }]);
+  db.getFlags.mockResolvedValue([]);
+  db.getWeeks.mockResolvedValue([]);
+  db.getWinScores.mockResolvedValue({});
+  db.insertFlag.mockResolvedValue(flag());
+  db.setFlagStatus.mockImplementation(async (id, status) => flag({ status }));
+  db.addComment.mockImplementation(async c => ({ id: 'c1', ...c }));
+  db.deleteFlags.mockResolvedValue(0);
+  errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+});
+// Only the 500 test may log; anywhere else a console.error is an unexpected failure.
+afterEach(() => { const calls = errSpy.mock.calls; errSpy.mockRestore(); expect(calls).toEqual([]); });
+
+const comment = (body = {}) => request(app).post('/api/frs/comment')
+  .send({ weekStart: WEEK, storeId: '000001', metricKey: 'rgm_hours', body: 'Short a manager', ...body });
+const upload = fields => {
+  let r = request(app).post('/api/frs/upload');
+  for (const [k, v] of Object.entries(fields)) r = r.field(k, v);
+  return r.attach('file', Buffer.from('a report'), fields.name || 'week.xlsx');
+};
+
+describe('POST /comment', () => {
+  test('coach A on store 000002 -> 403 and no comment written', async () => {
+    const res = await comment({ storeId: '000002' });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('Not your store');
+    expect(db.addComment).not.toHaveBeenCalled();
+  });
+
+  test('coach A on 000001 with a waiting flag -> one comment, status answered', async () => {
+    const res = await comment();
+    expect(res.status).toBe(200);
+    expect(db.addComment).toHaveBeenCalledTimes(1);
+    expect(db.setFlagStatus).toHaveBeenCalledWith(FLAG_ID, 'answered', 'coacha');
+    expect(res.body.flag.status).toBe('answered');
+  });
+
+  test('two posts for one cell both go through insertFlag and carry its id', async () => {
+    await comment();
+    db.insertFlag.mockResolvedValue(flag({ status: 'answered', commentCount: 1 }));
+    await comment({ body: 'And again' });
+    expect(db.insertFlag).toHaveBeenCalledTimes(2);
+    expect(db.addComment.mock.calls.map(c => c[0].flagId)).toEqual([FLAG_ID, FLAG_ID]);
+  });
+
+  test('empty body -> 400', async () => {
+    const res = await comment({ body: '   ' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Comment is empty');
+  });
+
+  test('4001 characters -> 400', async () => {
+    const res = await comment({ body: 'x'.repeat(4001) });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Comment is too long');
+  });
+
+  test('a cell with no value that week -> 404 and no flag made', async () => {
+    const res = await comment({ metricKey: 'nothing_here' });
+    expect(res.status).toBe(404);
+    expect(db.insertFlag).not.toHaveBeenCalled();
+  });
+
+  test('a cleared flag -> 409 and no comment written', async () => {
+    db.insertFlag.mockResolvedValue(flag({ status: 'cleared' }));
+    const res = await comment();
+    expect(res.status).toBe(409);
+    expect(db.addComment).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /flag', () => {
+  test('coach A -> 403', async () => {
+    const res = await request(app).post('/api/frs/flag').send({ weekStart: WEEK, storeId: '000001', metricKey: 'rgm_hours' });
+    expect(res.status).toBe(403);
+    expect(db.insertFlag).not.toHaveBeenCalled();
+  });
+
+  test('region X on store 000003 -> 403', async () => {
+    mockUser = regionX;
+    const res = await request(app).post('/api/frs/flag').send({ weekStart: WEEK, storeId: '000003', metricKey: 'rgm_hours' });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('Not your store');
+    expect(db.insertFlag).not.toHaveBeenCalled();
+  });
+
+  test('region X on 000001 adds a manual waiting flag; a cleared one reopens', async () => {
+    mockUser = regionX;
+    db.insertFlag.mockResolvedValue(flag({ status: 'cleared' }));
+    const res = await request(app).post('/api/frs/flag').send({ weekStart: WEEK, storeId: '000001', metricKey: 'rgm_hours' });
+    expect(res.status).toBe(200);
+    expect(db.insertFlag).toHaveBeenCalledWith(expect.objectContaining({ origin: 'manual', status: 'waiting', storeId: '000001' }));
+    expect(db.setFlagStatus).toHaveBeenCalledWith(FLAG_ID, 'waiting', 'regionx');
+  });
+});
+
+describe('POST /flag/:id/:action', () => {
+  test('clear on an answered flag -> 409', async () => {
+    mockUser = regionX;
+    db.getFlag.mockResolvedValue(flag({ status: 'answered' }));
+    const res = await request(app).post(`/api/frs/flag/${FLAG_ID}/clear`);
+    expect(res.status).toBe(409);
+    expect(db.setFlagStatus).not.toHaveBeenCalled();
+  });
+
+  test('a malformed flag id -> 404 before any query', async () => {
+    mockUser = regionX;
+    const res = await request(app).post('/api/frs/flag/not-a-uuid/close');
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('No such item');
+    expect(db.getFlag).not.toHaveBeenCalled();
+  });
+
+  test('an action outside close/reopen/clear -> 400', async () => {
+    mockUser = regionX;
+    const res = await request(app).post(`/api/frs/flag/${FLAG_ID}/comment`);
+    expect(res.status).toBe(400);
+    expect(db.setFlagStatus).not.toHaveBeenCalled();
+  });
+
+  test('region X closing a flag on 000003 -> 403', async () => {
+    mockUser = regionX;
+    db.getFlag.mockResolvedValue(flag({ storeId: '000003' }));
+    const res = await request(app).post(`/api/frs/flag/${FLAG_ID}/close`);
+    expect(res.status).toBe(403);
+    expect(db.setFlagStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /upload', () => {
+  test('coach A -> 403 and nothing parsed', async () => {
+    const res = await upload({ kind: 'frs', weekStart: WEEK });
+    expect(res.status).toBe(403);
+    expect(parseFrsFile).not.toHaveBeenCalled();
+  });
+
+  test('weekStart 2026-12-16 -> 400', async () => {
+    mockUser = regionX;
+    const res = await upload({ kind: 'frs', weekStart: '2026-12-16' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Not the start of a fiscal week');
+  });
+
+  test('a store with no assignment comes back as unassigned', async () => {
+    mockUser = regionX;
+    parseFrsFile.mockReturnValue({ values: [sv('000001', 'rgm_hours', 50), sv('000009', 'rgm_hours', 50)], unknownHeaders: [], storeCount: 2 });
+    const res = await upload({ kind: 'frs', weekStart: WEEK });
+    expect(res.status).toBe(200);
+    expect(res.body.unassigned).toEqual(['000009']);
+    expect(res.body.storeCount).toBe(2);
+  });
+
+  test('a parser error -> 400 with its message and the temp file is gone', async () => {
+    mockUser = regionX;
+    parseFrsFile.mockImplementation(() => { throw new Error('Not an FRS export'); });
+    const res = await upload({ kind: 'frs', weekStart: WEEK });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Not an FRS export');
+    expect(fs.existsSync(parseFrsFile.mock.calls[0][0])).toBe(false);
+  });
+
+  test('a file that is not a spreadsheet -> 400', async () => {
+    mockUser = regionX;
+    const res = await upload({ kind: 'frs', weekStart: WEEK, name: 'week.pdf' });
+    expect(res.status).toBe(400);
+    expect(parseFrsFile).not.toHaveBeenCalled();
+  });
+
+  test('reconcile results are applied and speed keys survive an FRS re-load', async () => {
+    mockUser = regionX;
+    db.getWeeks.mockResolvedValue([{ weekStart: WEEK, loads: [{ kind: 'speed' }] }]);
+    parseFrsFile.mockReturnValue({ values: [sv('000001', 'rgm_hours', 40), sv('000001', 'otd', 20)], unknownHeaders: [{ block: 'top', header: 'New Thing', key: 'x_top_new_thing' }], storeCount: 1 });
+    db.getFlags.mockResolvedValue([flag({ id: 'old', storeId: '000002' }), flag({ id: 'keep', storeId: '000003', metricKey: 'rgm_hours', status: 'answered' })]);
+    db.getValues.mockResolvedValue([sv('000001', 'rgm_hours', 40), sv('000002', 'rgm_hours', 50)]);
+    db.deleteFlags.mockResolvedValue(1);
+    const res = await upload({ kind: 'frs', weekStart: WEEK });
+    expect(res.status).toBe(200);
+    expect(db.ensureMetric).toHaveBeenCalledWith('x_top_new_thing', 'New Thing', 'top');
+    expect(db.upsertValues.mock.calls[0][1].map(v => v.metricKey)).toEqual(['rgm_hours']);
+    expect(db.insertFlag).toHaveBeenCalledWith(expect.objectContaining({ storeId: '000001', metricKey: 'rgm_hours', origin: 'auto', status: 'waiting' }));
+    expect(db.deleteFlags).toHaveBeenCalledWith(['old']);
+    expect(res.body).toMatchObject({ flagged: 1, removed: 1 });
+  });
+
+  test('speed upload uses the speed parser', async () => {
+    mockUser = regionX;
+    parseSpeedFile.mockReturnValue({ values: [sv('000001', 'otd', 20)] });
+    const res = await upload({ kind: 'speed', weekStart: WEEK });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ storeCount: 1, unknownHeaders: [] });
+    expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'speed', weekStart: WEEK, loadedBy: 'regionx' }));
+  });
+});
+
+describe('metrics', () => {
+  test('PUT /metrics/:key by an rdo without admin -> 403', async () => {
+    mockUser = regionX;
+    const res = await request(app).put('/api/frs/metrics/rgm_hours').send({ dir: 'below', threshold: 45, active: true });
+    expect(res.status).toBe(403);
+    expect(db.updateThreshold).not.toHaveBeenCalled();
+  });
+
+  test('PUT /metrics/:key by an admin with a bad body -> 400, unknown key -> 404', async () => {
+    mockUser = { ...regionX, admin: true };
+    expect((await request(app).put('/api/frs/metrics/rgm_hours').send({ dir: 'below', threshold: 45 })).status).toBe(400);
+    expect((await request(app).put('/api/frs/metrics/rgm_hours').send({ dir: null, threshold: 4, active: true })).status).toBe(400);
+    db.getMetric.mockResolvedValue(null);
+    expect((await request(app).put('/api/frs/metrics/nope').send({ dir: 'below', threshold: 45, active: true })).status).toBe(404);
+    expect(db.updateThreshold).not.toHaveBeenCalled();
+  });
+
+  test('POST /metrics validates the label', async () => {
+    mockUser = regionX;
+    const res = await request(app).post('/api/frs/metrics').send({ year: 2026, period: 13, label: '  --  ', inputType: 'text' });
+    expect(res.status).toBe(400);
+    expect(db.addPeriodColumn).not.toHaveBeenCalled();
+  });
+});
+
+describe('reading', () => {
+  test('GET /week for coach A has no row or flag for 000002', async () => {
+    db.getFlags.mockResolvedValue([flag(), flag({ id: 'f2', storeId: '000002' })]);
+    const res = await request(app).get(`/api/frs/week/${WEEK}`);
+    expect(res.status).toBe(200);
+    expect(res.body.rows.map(r => r.storeId)).toEqual(['000001']);
+    expect(res.body.flags.map(f => f.storeId)).toEqual(['000001']);
+    expect(res.body.rows[0].label).toBe('000001 Store One');
+    expect(res.body.can).toEqual({ upload: false, review: false, thresholds: false });
+  });
+
+  test('GET /week adds a win_score cell from getWinScores', async () => {
+    db.getWinScores.mockResolvedValue({ '000001': 82.5 });
+    const res = await request(app).get(`/api/frs/week/${WEEK}`);
+    expect(db.getWinScores).toHaveBeenCalledWith('2026-12-21');
+    expect(res.body.rows[0].cells.win_score).toEqual({ num: 82.5, text: null });
+  });
+
+  test('GET /week for a day that is not a week start -> 400', async () => {
+    const res = await request(app).get('/api/frs/week/2026-12-16');
+    expect(res.status).toBe(400);
+  });
+
+  test('GET /cell for an out-of-scope store -> 403 and no history read', async () => {
+    const res = await request(app).get('/api/frs/cell').query({ storeId: '000002', metricKey: 'rgm_hours' });
+    expect(res.status).toBe(403);
+    expect(db.getCellHistory).not.toHaveBeenCalled();
+  });
+
+  test('GET /open lists only waiting flags in scope', async () => {
+    db.getOpenFlags.mockResolvedValue([{ ...flag(), num: 40, text: null }, { ...flag({ id: 'f2', storeId: '000002' }), num: 40, text: null }]);
+    const res = await request(app).get('/api/frs/open');
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0]).toMatchObject({ storeId: '000001', storeName: 'Store One', label: 'RGM Hours', weekLabel: 'P13W3' });
+  });
+
+  test('a thrown error -> 500 with no detail', async () => {
+    db.getWeeks.mockRejectedValue(new Error('secret detail'));
+    const res = await request(app).get('/api/frs/weeks');
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Something went wrong' });
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockClear();
+  });
+});
+
+describe('PUT /value', () => {
+  beforeEach(() => {
+    db.getMetrics.mockResolvedValue([
+      { metricKey: 'rgm_hours', label: 'RGM Hours', inputType: null },
+      { metricKey: 'p_2026_13_ok', label: 'OK?', inputType: 'yesno' },
+    ]);
+  });
+  const put = body => request(app).put('/api/frs/value').send({ weekStart: WEEK, storeId: '000001', metricKey: 'p_2026_13_ok', ...body });
+
+  test('yesno accepts Yes and refuses anything else', async () => {
+    expect((await put({ value: 'Yes' })).status).toBe(200);
+    expect(db.upsertValues).toHaveBeenCalledWith(WEEK, [expect.objectContaining({ storeId: '000001', metricKey: 'p_2026_13_ok', text: 'Yes', num: null })]);
+    expect((await put({ value: 'Maybe' })).status).toBe(400);
+  });
+
+  test('a column without an input type -> 400; another store -> 403', async () => {
+    expect((await put({ metricKey: 'rgm_hours', value: '3' })).status).toBe(400);
+    expect((await put({ storeId: '000002', value: 'Yes' })).status).toBe(403);
+  });
+});

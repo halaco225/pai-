@@ -158,6 +158,13 @@ async function getMetrics(year, period) {
   return rows.map(toMetric);
 }
 
+async function getMetric(key) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(`SELECT * FROM frs_metrics WHERE metric_key = $1`, [key]);
+  return rows[0] ? toMetric(rows[0]) : null;
+}
+
 async function updateThreshold(key, { dir, threshold, active }) {
   const p = getPool();
   if (!p) return null;
@@ -289,14 +296,31 @@ async function getAssignments() {
   const out = {};
   for (const r of rows) {
     const id = normStoreId(r.store_id);
-    if (id) out[id] = r;
+    // store_id carries the normalised id too: access checks read it, not the key.
+    if (id) out[id] = { ...r, store_id: id };
+  }
+  return out;
+}
+
+// Latest Win Score on or before weekEnd per store. Ordered oldest first so the
+// newest wins even when two raw ids normalise to one store.
+async function getWinScores(weekEnd) {
+  const p = getPool();
+  if (!p) return {};
+  const { rows } = await p.query(
+    `SELECT store_id, win_score FROM smg_win_scores
+     WHERE period_end_date <= $1 AND win_score IS NOT NULL ORDER BY period_end_date`, [weekEnd]);
+  const out = {};
+  for (const r of rows) {
+    const id = normStoreId(r.store_id);
+    if (id) out[id] = Number(r.win_score);
   }
   return out;
 }
 
 module.exports = {
   initFrsDB, saveWeekLoad, upsertValues, getWeeks, getValues,
-  getMetrics, updateThreshold, addPeriodColumn, ensureMetric,
+  getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
-  addComment, getCellHistory, getAssignments,
+  addComment, getCellHistory, getAssignments, getWinScores,
 };

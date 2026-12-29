@@ -67,6 +67,7 @@ app.use('/api/intel', require('./routes/intel'));
 app.use('/api/brief', require('./routes/brief'));
 app.use('/api/tracker', require('./routes/tracker'));
 app.use('/api/audits', require('./routes/audits'));
+app.use('/api/frs', require('./routes/frs'));
 app.use('/api/agent', require('./routes/agent'));
 
 app.get('/change-password', (req, res) => {
