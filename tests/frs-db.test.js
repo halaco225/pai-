@@ -106,3 +106,12 @@ describe('upsertValues', () => {
     expect(c.release).toHaveBeenCalledTimes(1);
   });
 });
+
+test('countImportedComments counts imported comments of one week; 0 with no pool', async () => {
+  q.mockResolvedValueOnce({ rows: [{ n: 7 }] });
+  expect(await frs.countImportedComments('2026-12-01')).toBe(7);
+  expect(q.mock.calls[0][0]).toMatch(/imported = TRUE[\s\S]*f\.week_start = \$1/);
+  expect(q.mock.calls[0][1]).toEqual(['2026-12-01']);
+  getPool.mockReturnValue(null);
+  expect(await frs.countImportedComments('2026-12-01')).toBe(0);
+});

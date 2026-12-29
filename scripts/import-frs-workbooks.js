@@ -161,7 +161,7 @@ async function run(argv) {
   const yi = argv.indexOf('--year');
   const year = yi >= 0 ? Number(argv[yi + 1]) : NaN;
   const files = argv.filter((a, i) => !a.startsWith('--') && i !== yi + 1);
-  if (!Number.isInteger(year) || !files.length) {
+  if (!Number.isInteger(year) || year < 2020 || year > 2035 || !files.length) {
     console.log('Usage: node scripts/import-frs-workbooks.js --year 2026 [--write] <file.xlsx>...');
     return 1;
   }
@@ -169,7 +169,10 @@ async function run(argv) {
   const { getPool } = require('../services/db');
   if (write && !getPool()) { console.log('No database configured'); return 1; }
   const roster = require('../routes/auth').USER_ROSTER;
-  const imported = write ? new Set((await db.getWeeks()).filter(w => w.loads.some(l => l.kind === 'import')).map(w => w.weekStart)) : new Set();
+  const hasPool = !!getPool();
+  const loaded = hasPool ? new Set((await db.getWeeks()).filter(w => w.loads.some(l => l.kind === 'import')).map(w => w.weekStart)) : new Set();
+  const seen = new Set(); // weeks already handled in this run, from any file
+  let partial = 0;
 
   const total = { sheets: 0, comments: 0, replies: 0, skipped: 0, unmatched: 0, waiting: 0, answered: 0 };
   for (const file of files) {
@@ -179,6 +182,12 @@ async function run(argv) {
       if (!week) continue;
       const s = readSheet(ws, wbFiles, personsXml, week);
       if (!s.parsed.storeCount) { console.log(`${week.label}: no stores, ignored`); continue; } // an empty template tab
+      const action = weekAction({
+        hasImportLoad: loaded.has(week.weekStart), seenThisRun: seen.has(week.weekStart),
+        importedCommentCount: hasPool && !loaded.has(week.weekStart) && !seen.has(week.weekStart) ? await db.countImportedComments(week.weekStart) : 0,
+      });
+      if (action === 'skip-duplicate') { console.log(`${week.label}: duplicate week, second copy ignored`); continue; }
+      seen.add(week.weekStart);
       const unmatched = s.flags.flatMap(f => f.comments).filter(c => !matchAuthor(c.authorName, roster)).length;
       const tally = { waiting: 0, answered: 0 };
       s.flags.forEach(f => tally[f.status]++);
@@ -187,8 +196,12 @@ async function run(argv) {
       total.sheets++; total.comments += s.comments; total.replies += s.replies; total.skipped += s.skipped;
       total.unmatched += unmatched; total.waiting += tally.waiting; total.answered += tally.answered;
 
-      if (!write) continue;
-      if (imported.has(week.weekStart)) { console.log(`  ${week.label} already imported, skipped`); continue; }
+      if (action === 'skip-done') console.log(`  ${week.label} already imported${write ? ', skipped' : ''}`);
+      if (action === 'skip-partial') {
+        partial++;
+        console.log(`  ${week.label}: partly imported earlier (${await db.countImportedComments(week.weekStart)} comments)${write ? ', skipped; needs a manual look' : ''}`);
+      }
+      if (!write || action !== 'import') continue;
       for (const u of s.parsed.unknownHeaders) await db.ensureMetric(u.key, u.header, u.block);
       await db.upsertValues(week.weekStart, s.parsed.values);
       for (const f of s.flags) {
@@ -196,17 +209,26 @@ async function run(argv) {
         for (const c of f.comments) {
           await db.addComment({ flagId: flag.id, author: matchAuthor(c.authorName, roster), authorName: c.authorName || 'Unknown', body: c.body, writtenAt: c.writtenAt, imported: true });
         }
+        if (f.comments.length && flag.status === 'waiting') await db.setFlagStatus(flag.id, 'answered', 'import');
       }
       // Last, so a week that failed half-way is not marked as imported.
       await db.saveWeekLoad({ weekStart: week.weekStart, year: week.year, period: week.period, week: week.week, kind: 'import', fileName: path.basename(file), loadedBy: 'import' });
+      loaded.add(week.weekStart);
     }
   }
   console.log(`TOTAL: sheets ${total.sheets}, comments ${total.comments}, replies ${total.replies}, skipped ${total.skipped}, ` +
     `unmatched authors ${total.unmatched}, waiting ${total.waiting}, answered ${total.answered}${write ? '' : ' (dry run, nothing written)'}`);
-  return 0;
+  return write && partial ? 2 : 0;
 }
 
-module.exports = { statusFromFill, weekFromSheetName, parseThreaded, matchAuthor };
+// Never write a week twice: not from a second file, not after a load, not on top of a half-finished earlier run.
+function weekAction({ hasImportLoad, importedCommentCount, seenThisRun }) {
+  if (seenThisRun) return 'skip-duplicate';
+  if (hasImportLoad) return 'skip-done';
+  return importedCommentCount > 0 ? 'skip-partial' : 'import';
+}
+
+module.exports = { statusFromFill, weekFromSheetName, parseThreaded, matchAuthor, weekAction };
 
 if (require.main === module) {
   run(process.argv.slice(2)).then(code => process.exit(code), e => { console.error(e.message); process.exit(1); });

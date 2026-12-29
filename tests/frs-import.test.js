@@ -28,3 +28,12 @@ test('authors', () => {
   expect(matchAuthor('Coach, Alex', roster)).toBe('acoach');
   expect(matchAuthor('Somebody Else', roster)).toBeNull();
 });
+
+test('weekAction: one decision per week', () => {
+  const { weekAction } = require('../scripts/import-frs-workbooks');
+  const base = { hasImportLoad: false, importedCommentCount: 0, seenThisRun: false };
+  expect(weekAction(base)).toBe('import');
+  expect(weekAction({ ...base, hasImportLoad: true })).toBe('skip-done');
+  expect(weekAction({ ...base, importedCommentCount: 3 })).toBe('skip-partial');
+  expect(weekAction({ ...base, seenThisRun: true, hasImportLoad: true })).toBe('skip-duplicate');
+});

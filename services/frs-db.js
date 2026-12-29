@@ -264,6 +264,15 @@ async function addComment({ flagId, author, authorName, body, writtenAt, importe
   return toComment(rows[0]);
 }
 
+async function countImportedComments(weekStart) {
+  const p = getPool();
+  if (!p) return 0;
+  const { rows } = await p.query(
+    `SELECT COUNT(*)::int AS n FROM frs_comments c JOIN frs_flags f ON f.id = c.flag_id
+     WHERE c.imported = TRUE AND f.week_start = $1`, [weekStart]);
+  return rows[0].n;
+}
+
 async function getCellHistory(storeId, metricKey, limit) {
   const p = getPool();
   if (!p) return [];
@@ -322,5 +331,5 @@ module.exports = {
   initFrsDB, saveWeekLoad, upsertValues, getWeeks, getValues,
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
-  addComment, getCellHistory, getAssignments, getWinScores,
+  addComment, countImportedComments, getCellHistory, getAssignments, getWinScores,
 };
