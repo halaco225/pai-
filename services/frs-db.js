@@ -71,10 +71,12 @@ async function initFrsDB() {
   // The tracker's follow_ups.id, as text: it may be a number or a uuid there.
   await p.query(`ALTER TABLE frs_flags ADD COLUMN IF NOT EXISTS follow_up_id TEXT`);
   await p.query(`CREATE TABLE IF NOT EXISTS frs_reminders (
-    week_start DATE, coach VARCHAR(100), follow_up_id TEXT NOT NULL,
+    week_start DATE, coach VARCHAR(100), follow_up_id TEXT,
     created_by VARCHAR(50), created_at TIMESTAMPTZ DEFAULT NOW(),
     PRIMARY KEY (week_start, coach)
   )`);
+  // A row is claimed (id NULL) before its follow-up exists; tables made before that need the NULL allowed.
+  await p.query(`ALTER TABLE frs_reminders ALTER COLUMN follow_up_id DROP NOT NULL`);
   await p.query(`CREATE TABLE IF NOT EXISTS frs_pull_attempts (
     id SERIAL PRIMARY KEY, week_start DATE NOT NULL, ok BOOLEAN NOT NULL, message TEXT,
     "by" VARCHAR(50), at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -281,11 +283,22 @@ async function setFlagStatus(id, status, by) {
   return getFlag(id);
 }
 
+// Only onto a flag with none, so two concurrent sends cannot both stick. False if it already had one.
 async function setFlagFollowUp(id, followUpId) {
   const p = getPool();
-  if (!p) return null;
-  await p.query(`UPDATE frs_flags SET follow_up_id = $2, updated_at = NOW() WHERE id = $1`, [id, followUpId]);
-  return getFlag(id);
+  if (!p) return false;
+  const res = await p.query(
+    `UPDATE frs_flags SET follow_up_id = $2, updated_at = NOW() WHERE id = $1 AND follow_up_id IS NULL`, [id, followUpId]);
+  return res.rowCount > 0;
+}
+
+// Forget a follow-up id, only if it is still the one that was completed.
+async function clearFlagFollowUp(id, followUpId) {
+  const p = getPool();
+  if (!p) return false;
+  const res = await p.query(
+    `UPDATE frs_flags SET follow_up_id = NULL, updated_at = NOW() WHERE id = $1 AND follow_up_id = $2`, [id, followUpId]);
+  return res.rowCount > 0;
 }
 
 async function getReminder(weekStart, coach) {
@@ -295,16 +308,27 @@ async function getReminder(weekStart, coach) {
   return rows[0] ? { weekStart, coach, followUpId: rows[0].follow_up_id } : null;
 }
 
-// A second reminder for the same coach and week is an error, not an overwrite. Our own
-// error, not Postgres's: its duplicate-key detail would put the coach's name in the log.
-async function saveReminder({ weekStart, coach, followUpId, by }) {
+async function getRemindedCoaches(weekStart) {
+  const p = getPool();
+  if (!p) return [];
+  return (await p.query(`SELECT coach FROM frs_reminders WHERE week_start = $1`, [weekStart])).rows.map(r => r.coach);
+}
+
+// Claim a coach's reminder for the week before its follow-up exists. False if
+// someone already has: that coach counts as reminded.
+async function claimReminder({ weekStart, coach, by }) {
+  const p = getPool();
+  if (!p) return false;
+  const res = await p.query(
+    `INSERT INTO frs_reminders (week_start, coach, created_by) VALUES ($1,$2,$3)
+     ON CONFLICT (week_start, coach) DO NOTHING`, [weekStart, coach, by || null]);
+  return res.rowCount > 0;
+}
+
+async function setReminderFollowUp(weekStart, coach, followUpId) {
   const p = getPool();
   if (!p) return null;
-  const res = await p.query(
-    `INSERT INTO frs_reminders (week_start, coach, follow_up_id, created_by) VALUES ($1,$2,$3,$4)
-     ON CONFLICT (week_start, coach) DO NOTHING`,
-    [weekStart, coach, followUpId, by || null]);
-  if (!res.rowCount) throw new Error('Reminder already saved');
+  await p.query(`UPDATE frs_reminders SET follow_up_id = $3 WHERE week_start = $1 AND coach = $2`, [weekStart, coach, followUpId]);
   return { weekStart, coach, followUpId };
 }
 
@@ -391,6 +415,6 @@ module.exports = {
   initFrsDB, saveWeekLoad, savePullAttempt, lastPullAttempt, upsertValues, getWeeks, getValues,
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
-  setFlagFollowUp, getReminder, saveReminder, deleteReminder,
+  setFlagFollowUp, clearFlagFollowUp, getReminder, getRemindedCoaches, claimReminder, setReminderFollowUp, deleteReminder,
   addComment, countImportedComments, getCellHistory, getAssignments, getWinScores,
 };

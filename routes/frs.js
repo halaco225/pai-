@@ -14,7 +14,7 @@ const { parseSpeedFile, parseRoutinesFile } = require('../services/parsers/frs-e
 const { nextStatus } = require('../services/frs-flags');
 const access = require('../services/frs-access');
 const fu = require('../services/frs-followups');
-const { loadParsed, settleFollowUps, trackerClient } = require('../services/frs-load');
+const { loadParsed, settleFollowUps, closeFollowUp, trackerClient } = require('../services/frs-load');
 const { pullWeek, easternDay } = require('../services/frs-pull');
 
 const UPLOAD_DIR = '/tmp/uploads';
@@ -44,12 +44,13 @@ const cellExists = (values, storeId, metricKey) =>
 // ── Tracker follow-ups. P.AI only writes follow_ups rows; RC Tracker sends the texts.
 const ymdUtc = ms => new Date(ms).toISOString().slice(0, 10);
 
-// A real YYYY-MM-DD, not before today (UTC). Missing means tomorrow.
+// A real YYYY-MM-DD, not before today in Eastern time. Missing means the Eastern tomorrow.
 function dueDateOf(s) {
-  if (s === undefined || s === null) return { date: ymdUtc(Date.now() + 86400000) };
+  const today = easternDay(new Date(Date.now()));
+  if (s === undefined || s === null) return { date: ymdUtc(Date.parse(today) + 86400000) };
   const ok = typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s)) && ymdUtc(Date.parse(s)) === s;
   if (!ok) return { error: 'Due date must be YYYY-MM-DD' };
-  if (s < ymdUtc(Date.now())) return { error: 'Due date is in the past' };
+  if (s < today) return { error: 'Due date is in the past' };
   return { date: s };
 }
 
@@ -63,6 +64,11 @@ function waitingByCoach(user, flags, a) {
     else noCoach.add(f.storeId);
   }
   return { byCoach, noCoach };
+}
+
+async function coachesToRemind(user, flags, a, weekStart) {
+  const reminded = new Set(await db.getRemindedCoaches(weekStart));
+  return [...waitingByCoach(user, flags, a).byCoach.keys()].filter(c => !reminded.has(c)).length;
 }
 
 // Store a new follow-up's id; if that fails, complete the follow-up so nobody is
@@ -109,8 +115,8 @@ router.get('/week/:weekStart', wrap(async (req, res) => {
     flags: flags.filter(f => access.canComment(user, f.storeId, a)),
     // Reviewing is per store; canUpload is the same reviewer test without one.
     can: { upload: reviewer, review: reviewer, remind: reviewer, thresholds: access.canEditThresholds(user) },
-    // For the page's confirm(): how many coaches Remind coaches would reach.
-    coachesWaiting: reviewer ? waitingByCoach(user, flags, a).byCoach.size : 0,
+    // For the page's confirm(): coaches with items waiting and no reminder yet this week.
+    ...(reviewer ? { coachesToRemind: await coachesToRemind(user, flags, a, week.weekStart) } : {}),
     ...(reviewer ? { lastPull: (await db.lastPullAttempt(week.weekStart)) || null } : {}),
   });
 }));
@@ -187,8 +193,8 @@ router.post('/flag', wrap(async (req, res) => {
 
   let flag = await db.insertFlag({ weekStart: week.weekStart, storeId, metricKey: b.metricKey, origin: 'manual', status: 'waiting', by: user.username });
   if (flag.status === 'cleared') {
-    // Its old follow-up stays done; clearing the id lets a reviewer send a new one.
-    if (flag.followUpId) await db.setFlagFollowUp(flag.id, null);
+    // A follow-up still open is completed first; if the tracker refuses, the id stays.
+    if (flag.followUpId) await closeFollowUp(flag);
     flag = await db.setFlagStatus(flag.id, nextStatus(flag.status, 'reopen'), user.username);
   }
   res.json({ flag });
@@ -209,7 +215,7 @@ router.post('/flag/:id/follow-up', wrap(async (req, res) => {
   const due = dueDateOf((req.body || {}).dueDate);
   if (due.error) return fail(res, 400, due.error);
   const store = a[flag.storeId];
-  if (!store.area_coach) return fail(res, 400, 'No area coach on this store');
+  if (!store || !store.area_coach) return fail(res, 400, 'No area coach on this store');
   const client = trackerClient();
   if (!client) return fail(res, 503, 'Tracker is not configured');
 
@@ -222,7 +228,27 @@ router.post('/flag/:id/follow-up', wrap(async (req, res) => {
     label: metric ? metric.label : flag.metricKey, num: !value ? null : value.num != null ? value.num : value.text,
   });
   const fuId = await fu.createFollowUp(client, { text, assignedTo: store.area_coach, dueDate: due.date });
-  res.json({ flag: await storeOrComplete(client, fuId, () => db.setFlagFollowUp(flag.id, fuId)) });
+  // Lost a race with another send: this one is not kept, so it must not stay open.
+  if (!(await storeOrComplete(client, fuId, () => db.setFlagFollowUp(flag.id, fuId)))) {
+    await fu.completeFollowUp(client, fuId).catch(() => console.error('[FRS] follow-up left open', fuId));
+    return fail(res, 409, 'Already has a follow-up');
+  }
+  res.json({ flag: await db.getFlag(flag.id) });
+}));
+
+// Close a follow-up the tracker did not take when its flag left `waiting`.
+router.post('/flag/:id/follow-up/close', wrap(async (req, res) => {
+  const { id } = req.params;
+  if (!UUID.test(id)) return fail(res, 404, 'No such item');
+  const flag = await db.getFlag(id);
+  if (!flag) return fail(res, 404, 'No such item');
+  const user = req.session.user;
+  const a = await db.getAssignments();
+  if (!access.canComment(user, flag.storeId, a)) return fail(res, 403, 'Not your store');
+  if (!access.canReview(user, flag.storeId, a)) return fail(res, 403, 'Only a reviewer can do that');
+  if (!flag.followUpId) return fail(res, 409, 'No follow-up on this item');
+  if (!(await closeFollowUp(flag))) return fail(res, 502, 'Tracker did not respond');
+  res.json({ flag: await db.getFlag(flag.id) });
 }));
 
 router.post('/flag/:id/:action', wrap(async (req, res) => {
@@ -237,8 +263,9 @@ router.post('/flag/:id/:action', wrap(async (req, res) => {
   if (!access.canReview(user, flag.storeId, a)) return fail(res, 403, 'Only a reviewer can do that');
   let next;
   try { next = nextStatus(flag.status, action); } catch (e) { return fail(res, 409, e.message); }
-  // Back to waiting: the old follow-up stays done; clearing the id lets a reviewer send a new one.
-  if (next === 'waiting' && flag.followUpId) await db.setFlagFollowUp(flag.id, null);
+  // Back to waiting: a follow-up still open is completed first; if the tracker refuses,
+  // the flag reopens anyway and keeps the id, so no second one can be sent.
+  if (next === 'waiting' && flag.followUpId) await closeFollowUp(flag);
   const saved = await db.setFlagStatus(flag.id, next, user.username);
   if (flag.status === 'waiting' && next !== 'waiting') await settleFollowUps(flag, a);
   res.json({ flag: saved });
@@ -259,9 +286,21 @@ router.post('/week/:weekStart/remind', wrap(async (req, res) => {
   const sent = [];
   const skipped = [...noCoach].map(storeId => ({ coach: null, storeId, reason: 'no area coach' }));
   for (const [coach, count] of byCoach) {
-    if (await db.getReminder(week.weekStart, coach)) { skipped.push({ coach, reason: 'already reminded' }); continue; }
-    const fuId = await fu.createFollowUp(client, { text: fu.summaryText({ weekLabel: week.label, count }), assignedTo: coach, dueDate: due.date });
-    await storeOrComplete(client, fuId, () => db.saveReminder({ weekStart: week.weekStart, coach, followUpId: fuId, by: user.username }));
+    // Claim first: a retry after any failure below finds the row and sends nothing twice.
+    if (!(await db.claimReminder({ weekStart: week.weekStart, coach, by: user.username }))) {
+      skipped.push({ coach, reason: 'already reminded' });
+      continue;
+    }
+    let fuId;
+    try {
+      fuId = await fu.createFollowUp(client, { text: fu.summaryText({ weekLabel: week.label, count }), assignedTo: coach, dueDate: due.date });
+    } catch (e) {
+      console.error('[FRS] tracker refused a reminder for week', week.weekStart);
+      await db.deleteReminder(week.weekStart, coach);
+      skipped.push({ coach, reason: 'tracker error' });
+      continue;
+    }
+    await storeOrComplete(client, fuId, () => db.setReminderFollowUp(week.weekStart, coach, fuId));
     sent.push({ coach, count });
   }
   res.json({ sent, skipped });

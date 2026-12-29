@@ -20,10 +20,25 @@ test('initFrsDB creates the seven tables and seeds without resetting thresholds'
   expect(sqls().some(s => s.includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
 });
 
-test('saveReminder throws its own short error on a duplicate', async () => {
+test('claimReminder is false when the coach already has a row', async () => {
   q.mockResolvedValueOnce({ rows: [], rowCount: 0 });
-  await expect(frs.saveReminder({ weekStart: '2026-12-15', coach: 'Coach A', followUpId: '1', by: 'u' })).rejects.toThrow('Reminder already saved');
+  await expect(frs.claimReminder({ weekStart: '2026-12-15', coach: 'Coach A', by: 'u' })).resolves.toBe(false);
   expect(q.mock.calls[0][0]).toContain('ON CONFLICT (week_start, coach) DO NOTHING');
+  q.mockResolvedValueOnce({ rows: [], rowCount: 1 });
+  await expect(frs.claimReminder({ weekStart: '2026-12-15', coach: 'Coach A', by: 'u' })).resolves.toBe(true);
+});
+
+test('setFlagFollowUp only fills an empty id and says whether it did', async () => {
+  await expect(frs.setFlagFollowUp('f1', '9')).resolves.toBe(false);
+  expect(q.mock.calls[0][0]).toContain('follow_up_id IS NULL');
+  q.mockResolvedValueOnce({ rows: [], rowCount: 1 });
+  await expect(frs.setFlagFollowUp('f1', '9')).resolves.toBe(true);
+});
+
+test('clearFlagFollowUp clears only the id that was completed', async () => {
+  await frs.clearFlagFollowUp('f1', '9');
+  expect(q.mock.calls[0]).toEqual([expect.stringContaining('follow_up_id = NULL'), ['f1', '9']]);
+  expect(q.mock.calls[0][0]).toContain('AND follow_up_id = $2');
 });
 
 test('deleteFlags cannot delete a flag that has comments', async () => {

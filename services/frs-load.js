@@ -13,24 +13,40 @@ const SPEED_KEYS = new Set(['avg_delivery', 'pct_lt30', 'pct_gt45', 'prod_lt15',
 // ── Tracker follow-ups. P.AI only writes follow_ups rows; RC Tracker sends the texts.
 const trackerClient = () => rcDb.getServiceClient() || rcDb.getClient();
 
+// Complete a flag's follow-up, then forget its id. The id is forgotten only once the
+// tracker has taken the completion, so a follow-up that is still open stays visible.
+// Never throws; false means it is still open.
+async function closeFollowUp(flag) {
+  try {
+    const client = trackerClient();
+    if (!client) throw new Error('Tracker is not configured');
+    await fu.completeFollowUp(client, flag.followUpId);
+    await db.clearFlagFollowUp(flag.id, flag.followUpId);
+    return true;
+  } catch (e) {
+    console.error('[FRS] tracker follow-up not completed for flag', flag.id);
+    return false;
+  }
+}
+
 // For a flag that has just left `waiting`: complete its follow-up, then the coach's
 // weekly reminder once none of their flags that week is waiting. Never throws: the
 // change that called it is already saved.
 async function settleFollowUps(flag, a) {
+  if (flag.followUpId && !(await closeFollowUp(flag))) return;
   try {
     const coach = a[flag.storeId] && a[flag.storeId].area_coach;
     const reminder = coach ? await db.getReminder(flag.weekStart, coach) : null;
-    if (!flag.followUpId && !reminder) return;
+    // No id yet: a remind is still creating it, so leave the claim alone.
+    if (!reminder || !reminder.followUpId) return;
     const client = trackerClient();
     if (!client) throw new Error('Tracker is not configured');
-    if (flag.followUpId) await fu.completeFollowUp(client, flag.followUpId);
-    if (!reminder) return;
     const left = (await db.getFlags(flag.weekStart)).some(f => f.status === 'waiting' && a[f.storeId] && a[f.storeId].area_coach === coach);
     if (left) return;
     await fu.completeFollowUp(client, reminder.followUpId);
     await db.deleteReminder(flag.weekStart, coach);
   } catch (e) {
-    console.error('[FRS] tracker follow-up not completed for flag', flag.id);
+    console.error('[FRS] coach reminder not completed for flag', flag.id);
   }
 }
 
@@ -62,4 +78,4 @@ async function loadParsed({ weekStart, kind, parsed, fileName, loadedBy }) {
   };
 }
 
-module.exports = { loadParsed, settleFollowUps, trackerClient };
+module.exports = { loadParsed, settleFollowUps, closeFollowUp, trackerClient };

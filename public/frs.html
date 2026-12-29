@@ -365,6 +365,8 @@
     $('viewOpen').setAttribute('aria-pressed', String(view === 'open'));
     $('viewOpen').textContent = `Open items (${openItems.length})`;
     $('remindBtn').hidden = !(data && data.can.remind);
+    $('remindBtn').disabled = !(data && data.coachesToRemind);
+    $('remindBtn').title = data && data.can.remind && !data.coachesToRemind ? 'Everyone waiting has been reminded' : '';
     const loads = i >= 0 ? weeks[i].loads : [];
     $('loadNotes').replaceChildren(...loads.map(l =>
       el('li', null, `${l.kind}: ${l.fileName || 'no file name'}, by ${l.loadedBy}, ${fmtDate(l.loadedAt)}`)));
@@ -549,8 +551,17 @@
     }
 
     // A tracker follow-up: RC Tracker texts the area coach until it is done.
-    if (data.can.review && f && f.followUpId) {
+    if (data.can.review && f && f.followUpId && status === 'waiting') {
       kids.push(el('div', { class: 'panel-section' }, el('h3', null, 'Tracker'), el('p', { class: 'week-range' }, 'In tracker')));
+    } else if (data.can.review && f && f.followUpId) {
+      // The flag has moved on but the tracker did not take the completion: the coach is still being chased.
+      const btn = el('button', { type: 'button', class: 'btn btn-secondary', onclick: async () => {
+        btn.disabled = true;
+        try { await write(() => send('POST', `/flag/${encodeURIComponent(f.id)}/follow-up/close`, {})); }
+        finally { btn.disabled = false; }
+      } }, 'Close in tracker');
+      kids.push(el('div', { class: 'panel-section' }, el('h3', null, 'Tracker'),
+        el('p', { class: 'week-range' }, 'Still open in the tracker'), el('div', { class: 'frs-field' }, btn)));
     } else if (data.can.review && f && status === 'waiting') {
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
@@ -676,9 +687,9 @@
   // One tracker follow-up per area coach with items waiting this week. It leads
   // to text messages, so it asks first.
   async function remindCoaches() {
-    const n = data.coachesWaiting;
+    const n = data.coachesToRemind;
     const note = $('uploadNote');
-    if (!n) { note.replaceChildren(el('p', null, 'No coach has items waiting this week.')); return; }
+    if (!n) return;
     const wk = weekName(data.week.period, data.week.week);
     if (!confirm(`${n} ${n === 1 ? 'coach has' : 'coaches have'} items waiting for ${wk}. Add a tracker follow-up for each? RC Tracker will text them a reminder.`)) return;
     const btn = $('remindBtn');
@@ -686,13 +697,14 @@
     let r = null;
     try {
       await write(async () => { r = await send('POST', `/week/${shownWeek()}/remind`, {}); }, () => {
-        const already = r.skipped.filter(s => s.reason === 'already reminded').length;
-        const noCoach = r.skipped.length - already;
-        const parts = [`${r.sent.length} ${r.sent.length === 1 ? 'coach' : 'coaches'} reminded`, `${already} already had one`];
+        const count = reason => r.skipped.filter(s => s.reason === reason).length;
+        const noCoach = count('no area coach'), failed = count('tracker error');
+        const parts = [`${r.sent.length} ${r.sent.length === 1 ? 'coach' : 'coaches'} reminded`, `${count('already reminded')} already had one`];
         if (noCoach) parts.push(`${noCoach} ${noCoach === 1 ? 'store has' : 'stores have'} no area coach`);
+        if (failed) parts.push(`${failed} could not be sent, try again`);
         note.replaceChildren(el('p', null, parts.join(', ')));
       });
-    } finally { btn.disabled = false; }
+    } finally { renderBar(); }
   }
 
   async function logout() {
