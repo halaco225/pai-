@@ -95,6 +95,27 @@ describe('pullWeek', () => {
   });
 });
 
+test('a one-region report is a failed pull: nothing loaded, failed attempt saved, file removed', async () => {
+  pullReport.mockResolvedValue({ success: true, filePath: file, scope: 'region' });
+  parseFrsFile.mockReturnValue(stores(25));
+  const r = await pullWeek(WEEK, 'auto');
+  expect(r).toEqual({ ok: false, error: 'Report came back for one region only' });
+  expect(loadParsed).not.toHaveBeenCalled();
+  expect(db.savePullAttempt).toHaveBeenCalledWith({ weekStart: WEEK, ok: false, message: 'Report came back for one region only', by: 'auto' });
+  expect(fs.existsSync(file)).toBe(false);
+});
+
+test('a loaded week stays ok when its attempt row fails to save, with one log line', async () => {
+  parseFrsFile.mockReturnValue(stores(25));
+  db.savePullAttempt.mockRejectedValue(new Error('db down'));
+  const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const r = await pullWeek(WEEK, 'auto');
+  expect(r.ok).toBe(true);
+  expect(loadParsed).toHaveBeenCalledTimes(1);
+  expect(errSpy.mock.calls).toEqual([[`[FRS] pull ${WEEK}: attempt not saved: db down`]]);
+  errSpy.mockRestore();
+});
+
 test('pullWeek while another pull runs is refused without a download or an attempt row', async () => {
   let release;
   pullReport.mockReturnValueOnce(new Promise(r => { release = r; }));

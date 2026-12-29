@@ -40,6 +40,8 @@ async function pullWeek(weekStart, by) {
       const got = await pullReport('FRS', week.weekEnd);
       if (!got.success) throw new Error(got.error || 'The report did not download');
       file = got.filePath;
+      // The territory scope was rejected and pullReport fell back to the login's region.
+      if (got.scope === 'region') throw new Error('Report came back for one region only');
       const parsed = parseFrsFile(file);
       const n = parsed.storeCount != null ? parsed.storeCount : new Set(parsed.values.map(v => v.storeId).filter(Boolean)).size;
       // A wrong report or an empty week must not look like a load.
@@ -50,7 +52,13 @@ async function pullWeek(weekStart, by) {
     } finally {
       if (file) fs.rmSync(file, { force: true });
     }
-    await db.savePullAttempt({ weekStart, ok: result.ok, message: result.ok ? null : result.error, by });
+    try {
+      await db.savePullAttempt({ weekStart, ok: result.ok, message: result.ok ? null : result.error, by });
+    } catch (e) {
+      // The week is loaded; a lost attempt row must not report it as failed.
+      if (!result.ok) throw e;
+      console.error(`[FRS] pull ${weekStart}: attempt not saved: ${e.message}`);
+    }
     return result;
   } finally {
     pulling = false;
