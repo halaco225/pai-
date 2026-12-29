@@ -98,4 +98,23 @@ describe('frs-access', () => {
     const other = { ...assignments, '000004': { store_id: '000004', area_coach: 'Coach Z', region_coach: 'Region Z', vp: 'VP Two' } };
     expect(visibleRows(vpOne, [total('Coach Z Total')], other)).toEqual([]);
   });
+
+  test('total labels match names case- and spacing-insensitively', () => {
+    const other = { ...assignments, '000004': { store_id: '000004', area_coach: 'Coach Z', region_coach: 'Region Z', vp: 'VP Two' } };
+    expect(visibleRows(vpOne, [total('COACH Z Total'), total('coach  z total')], other)).toEqual([]);
+    expect(keys(visibleRows(coachA, [total('COACH A TOTAL')], other))).toEqual(['COACH A TOTAL']);
+  });
+
+  test('a role that disagrees with its scope gets nothing', () => {
+    const rows = [store('000001'), total('Report Total'), total('Mystery Total')];
+    const vpAsCoach = { ...coachA, role: 'vp' };
+    expect(visibleRows(vpAsCoach, rows, assignments)).toEqual([]);
+    expect(canUpload(vpAsCoach)).toBe(false);
+    expect(canReview(vpAsCoach, '000001', assignments)).toBe(false);
+    const vpNoScope = { role: 'vp', name: 'VP One', scope: {} };
+    expect(visibleRows(vpNoScope, rows, assignments)).toEqual([]);
+    expect(canUpload(vpNoScope)).toBe(false);
+    const rdoAsVp = { ...vpOne, role: 'rdo' };
+    expect(canReview(rdoAsVp, '000001', assignments)).toBe(false);
+  });
 });
