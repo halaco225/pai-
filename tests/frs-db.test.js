@@ -1,0 +1,67 @@
+// No database here: the pool is a mock, so these check the SQL text and the
+// shaping of rows, not Postgres itself.
+jest.mock('../services/db', () => ({ getPool: jest.fn() }));
+const { getPool } = require('../services/db');
+const frs = require('../services/frs-db');
+
+let q;
+const sqls = () => q.mock.calls.map(c => c[0]);
+beforeEach(() => {
+  q = jest.fn().mockResolvedValue({ rows: [], rowCount: 0 });
+  getPool.mockReturnValue({ query: q });
+});
+
+test('initFrsDB creates the five tables and seeds without resetting thresholds', async () => {
+  await frs.initFrsDB();
+  for (const t of ['frs_week_loads', 'frs_values', 'frs_metrics', 'frs_flags', 'frs_comments']) {
+    expect(sqls().some(s => s.includes(`CREATE TABLE IF NOT EXISTS ${t}`))).toBe(true);
+  }
+  expect(sqls().some(s => s.includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
+});
+
+test('deleteFlags cannot delete a flag that has comments', async () => {
+  await frs.deleteFlags(['a']);
+  expect(q.mock.calls[0][0]).toMatch(/NOT EXISTS[\s\S]*frs_comments/);
+});
+
+test('insertFlag returns the existing row on a second call', async () => {
+  q.mockResolvedValueOnce({ rows: [{ id: 'f1' }] }).mockResolvedValueOnce({ rows: [] });
+  await frs.insertFlag({ weekStart: '2026-12-15', storeId: '000001', metricKey: 'x', origin: 'auto', status: 'waiting', by: 'u' });
+  expect(q.mock.calls[0][0]).toContain('ON CONFLICT (week_start, store_id, metric_key)');
+});
+
+test('no pool: reads are empty and init does not throw', async () => {
+  getPool.mockReturnValue(null);
+  await expect(frs.getValues('2026-12-15')).resolves.toEqual([]);
+  await expect(frs.initFrsDB()).resolves.toBeUndefined();
+  await expect(frs.getFlag('x')).resolves.toBeNull();
+});
+
+test('getAssignments keys on the normalised store id and skips bad ones', async () => {
+  q.mockResolvedValueOnce({ rows: [{ store_id: 'S039382', store_name: 'A' }, { store_id: 'junk', store_name: 'B' }] });
+  const a = await frs.getAssignments();
+  expect(Object.keys(a)).toEqual(['039382']);
+});
+
+test('NUMERIC strings come back as numbers', async () => {
+  q.mockResolvedValueOnce({ rows: [{ row_type: 'store', row_key: 'k', store_id: '000001', row_order: 0, metric_key: 'm', num: '12.5', txt: null, source: 'frs' }] });
+  expect((await frs.getValues('2026-12-15'))[0].num).toBe(12.5);
+  q.mockResolvedValueOnce({ rows: [{ metric_key: 'm', label: 'M', block: 'top', sort: 0, dir: 'below', threshold: '47', active: true, input_type: null, fiscal_year: null, period: null }] });
+  expect((await frs.getMetrics(2026, 12))[0].threshold).toBe(47);
+});
+
+test('getFlag and getOpenFlags are camelCase', async () => {
+  const row = { id: 'f1', week_start: '2026-12-15', store_id: '000001', metric_key: 'm', origin: 'auto', status: 'waiting', comment_count: 2 };
+  q.mockResolvedValueOnce({ rows: [row] });
+  expect(await frs.getFlag('f1')).toEqual({ id: 'f1', weekStart: '2026-12-15', storeId: '000001', metricKey: 'm', origin: 'auto', status: 'waiting', commentCount: 2 });
+  q.mockResolvedValueOnce({ rows: [{ ...row, num: '3', txt: null }] });
+  const [o] = await frs.getOpenFlags();
+  expect(o).toMatchObject({ weekStart: '2026-12-15', commentCount: 2, num: 3, text: null });
+});
+
+test('upsertValues batches 500 rows per statement', async () => {
+  const v = i => ({ rowType: 'store', rowKey: `k${i}`, storeId: '000001', rowOrder: i, metricKey: 'm', num: i, source: 'frs' });
+  await frs.upsertValues('2026-12-15', Array.from({ length: 501 }, (_, i) => v(i)));
+  expect(q).toHaveBeenCalledTimes(2);
+  expect(q.mock.calls[0][1]).toHaveLength(500 * 9);
+});

@@ -184,6 +184,12 @@ app.listen(PORT, async () => {
     console.log(`   Intel DB: init failed (${err.message})`);
   }
   try {
+    await require('./services/frs-db').initFrsDB();
+    console.log(`   FRS DB: initialized ✓`);
+  } catch (err) {
+    console.log(`   FRS DB: init failed (${err.message})`);
+  }
+  try {
     await require('./services/db').initCredentialsDB();
     await require('./services/audit-templates').initAuditTemplates();
     await require('./services/audit-walks').initAuditWalks();

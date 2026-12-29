@@ -1,0 +1,290 @@
+// FRS Review tables and queries. Every function is a no-op (null / []) when
+// there is no database. DATE columns come back as 'YYYY-MM-DD' strings and
+// NUMERIC as JS numbers, so nothing shifts by time zone or arrives as a string.
+const { getPool } = require('./db');
+const { METRICS } = require('./frs-metrics');
+const { normStoreId } = require('./frs-week');
+
+const D = c => `to_char(${c}, 'YYYY-MM-DD')`;
+const num = v => (v === null || v === undefined ? null : Number(v));
+
+const toMetric = r => ({
+  metricKey: r.metric_key, label: r.label, block: r.block, sort: r.sort, dir: r.dir,
+  threshold: num(r.threshold), active: r.active, inputType: r.input_type,
+  fiscalYear: r.fiscal_year, period: r.period,
+});
+const toValue = r => ({
+  rowType: r.row_type, rowKey: r.row_key, storeId: r.store_id, rowOrder: r.row_order,
+  metricKey: r.metric_key, num: num(r.num), text: r.txt, source: r.source,
+});
+const FLAG_SQL = `SELECT f.id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.origin, f.status,
+  (SELECT COUNT(*)::int FROM frs_comments c WHERE c.flag_id = f.id) AS comment_count
+  FROM frs_flags f`;
+const toFlag = r => ({
+  id: r.id, weekStart: r.week_start, storeId: r.store_id, metricKey: r.metric_key,
+  origin: r.origin, status: r.status, commentCount: r.comment_count,
+});
+const COMMENT_COLS = `id, flag_id, author, author_name, body, written_at, imported`;
+const toComment = r => ({
+  id: r.id, flagId: r.flag_id, author: r.author, authorName: r.author_name,
+  body: r.body, writtenAt: r.written_at, imported: r.imported,
+});
+
+async function initFrsDB() {
+  const p = getPool();
+  if (!p) return;
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_week_loads (
+    id SERIAL PRIMARY KEY,
+    week_start DATE NOT NULL, fiscal_year INT NOT NULL, period INT NOT NULL, week INT NOT NULL,
+    kind VARCHAR(10) NOT NULL,
+    file_name TEXT, loaded_by VARCHAR(50) NOT NULL,
+    loaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_values (
+    week_start DATE NOT NULL, row_type VARCHAR(8) NOT NULL, row_key VARCHAR(120) NOT NULL,
+    store_id VARCHAR(6), row_order INT NOT NULL DEFAULT 0,
+    metric_key VARCHAR(60) NOT NULL, num NUMERIC, txt TEXT, source VARCHAR(10) NOT NULL,
+    PRIMARY KEY (week_start, row_key, metric_key)
+  )`);
+  await p.query(`CREATE INDEX IF NOT EXISTS idx_frs_values_cell ON frs_values (store_id, metric_key, week_start DESC)`);
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_metrics (
+    metric_key VARCHAR(60) PRIMARY KEY, label VARCHAR(80) NOT NULL, block VARCHAR(8) NOT NULL,
+    sort INT NOT NULL DEFAULT 0, dir VARCHAR(8), threshold NUMERIC, active BOOLEAN NOT NULL DEFAULT TRUE,
+    input_type VARCHAR(8),
+    fiscal_year INT, period INT,
+    created_by VARCHAR(50)
+  )`);
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_flags (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    week_start DATE NOT NULL, store_id VARCHAR(6) NOT NULL, metric_key VARCHAR(60) NOT NULL,
+    origin VARCHAR(6) NOT NULL, status VARCHAR(8) NOT NULL,
+    created_by VARCHAR(50), status_by VARCHAR(50),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (week_start, store_id, metric_key)
+  )`);
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    flag_id UUID NOT NULL REFERENCES frs_flags(id),
+    author VARCHAR(50), author_name VARCHAR(100) NOT NULL, body TEXT NOT NULL,
+    written_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), imported BOOLEAN NOT NULL DEFAULT FALSE
+  )`);
+  // DO NOTHING so a threshold an admin changed is never reset by a deploy.
+  for (let i = 0; i < METRICS.length; i++) {
+    const m = METRICS[i];
+    await p.query(
+      `INSERT INTO frs_metrics (metric_key, label, block, sort, dir, threshold)
+       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (metric_key) DO NOTHING`,
+      [m.key, m.label, m.block, i, m.dir || null, m.threshold === undefined ? null : m.threshold]);
+  }
+}
+
+async function saveWeekLoad({ weekStart, year, period, week, kind, fileName, loadedBy }) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(
+    `INSERT INTO frs_week_loads (week_start, fiscal_year, period, week, kind, file_name, loaded_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [weekStart, year, period, week, kind, fileName || null, loadedBy]);
+  return { weekStart, year, period, week, kind };
+}
+
+async function upsertValues(weekStart, values) {
+  const p = getPool();
+  if (!p) return null;
+  for (let i = 0; i < values.length; i += 500) {
+    const args = [];
+    const rows = values.slice(i, i + 500).map(v => {
+      args.push(weekStart, v.rowType, v.rowKey, v.storeId || null, v.rowOrder || 0,
+                v.metricKey, v.num === undefined ? null : v.num, v.text === undefined ? null : v.text, v.source);
+      const n = args.length;
+      return `($${n - 8},$${n - 7},$${n - 6},$${n - 5},$${n - 4},$${n - 3},$${n - 2},$${n - 1},$${n})`;
+    });
+    await p.query(
+      `INSERT INTO frs_values (week_start, row_type, row_key, store_id, row_order, metric_key, num, txt, source)
+       VALUES ${rows.join(',')}
+       ON CONFLICT (week_start, row_key, metric_key) DO UPDATE
+       SET row_type = EXCLUDED.row_type, store_id = EXCLUDED.store_id, row_order = EXCLUDED.row_order,
+           num = EXCLUDED.num, txt = EXCLUDED.txt, source = EXCLUDED.source`,
+      args);
+  }
+  return { count: values.length };
+}
+
+async function getWeeks() {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT ${D('week_start')} AS week_start, fiscal_year, period, week, kind, file_name, loaded_by, loaded_at
+     FROM frs_week_loads ORDER BY week_start DESC, loaded_at DESC`);
+  const out = [];
+  for (const r of rows) {
+    let w = out[out.length - 1];
+    if (!w || w.weekStart !== r.week_start) {
+      w = { weekStart: r.week_start, year: r.fiscal_year, period: r.period, week: r.week, loads: [] };
+      out.push(w);
+    }
+    w.loads.push({ kind: r.kind, fileName: r.file_name, loadedBy: r.loaded_by, loadedAt: r.loaded_at });
+  }
+  return out;
+}
+
+async function getValues(weekStart) {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT row_type, row_key, store_id, row_order, metric_key, num, txt, source
+     FROM frs_values WHERE week_start = $1 ORDER BY row_order, row_key`, [weekStart]);
+  return rows.map(toValue);
+}
+
+async function getMetrics(year, period) {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT * FROM frs_metrics WHERE fiscal_year IS NULL OR (fiscal_year = $1 AND period = $2)
+     ORDER BY sort, metric_key`, [year, period]);
+  return rows.map(toMetric);
+}
+
+async function updateThreshold(key, { dir, threshold, active }) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(`UPDATE frs_metrics SET dir = $2, threshold = $3, active = $4 WHERE metric_key = $1`,
+    [key, dir || null, threshold === undefined ? null : threshold, active !== false]);
+  return { key };
+}
+
+async function addPeriodColumn({ year, period, label, inputType, createdBy }) {
+  const p = getPool();
+  if (!p) return null;
+  const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const key = `p_${year}_${period}_${slug}`.slice(0, 60);
+  // A repeated label returns the existing column rather than a second one.
+  const { rows } = await p.query(
+    `INSERT INTO frs_metrics (metric_key, label, block, sort, input_type, fiscal_year, period, created_by)
+     VALUES ($1,$2,'extra',(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics),$3,$4,$5,$6)
+     ON CONFLICT (metric_key) DO UPDATE SET label = frs_metrics.label RETURNING *`,
+    [key, label, inputType, year, period, createdBy]);
+  return toMetric(rows[0]);
+}
+
+async function ensureMetric(key, label, block) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(
+    `INSERT INTO frs_metrics (metric_key, label, block, sort)
+     VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics)) ON CONFLICT (metric_key) DO NOTHING`,
+    [key, label, block]);
+  return { key };
+}
+
+async function getFlags(weekStart) {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(`${FLAG_SQL} WHERE f.week_start = $1 ORDER BY f.store_id, f.metric_key`, [weekStart]);
+  return rows.map(toFlag);
+}
+
+async function getFlag(id) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(`${FLAG_SQL} WHERE f.id = $1`, [id]);
+  return rows[0] ? toFlag(rows[0]) : null;
+}
+
+async function getOpenFlags() {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT f.id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.origin, f.status,
+       (SELECT COUNT(*)::int FROM frs_comments c WHERE c.flag_id = f.id) AS comment_count,
+       v.num, v.txt
+     FROM frs_flags f
+     LEFT JOIN frs_values v ON v.week_start = f.week_start AND v.store_id = f.store_id
+       AND v.metric_key = f.metric_key AND v.row_type = 'store'
+     WHERE f.status = 'waiting' ORDER BY f.week_start DESC, f.store_id, f.metric_key`);
+  return rows.map(r => ({ ...toFlag(r), num: num(r.num), text: r.txt }));
+}
+
+async function insertFlag({ weekStart, storeId, metricKey, origin, status, by }) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(
+    `INSERT INTO frs_flags (week_start, store_id, metric_key, origin, status, created_by, status_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$6)
+     ON CONFLICT (week_start, store_id, metric_key) DO UPDATE SET updated_at = NOW() RETURNING id`,
+    [weekStart, storeId, metricKey, origin, status, by || null]);
+  return getFlag(rows[0].id);
+}
+
+// A flag with comments is never deleted: the guard is in the SQL, not the caller.
+async function deleteFlags(ids) {
+  const p = getPool();
+  if (!p || !ids || !ids.length) return 0;
+  const res = await p.query(
+    `DELETE FROM frs_flags WHERE id = ANY($1::uuid[])
+     AND NOT EXISTS (SELECT 1 FROM frs_comments c WHERE c.flag_id = frs_flags.id)`, [ids]);
+  return res.rowCount;
+}
+
+async function setFlagStatus(id, status, by) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(`UPDATE frs_flags SET status = $2, status_by = $3, updated_at = NOW() WHERE id = $1`,
+    [id, status, by || null]);
+  return getFlag(id);
+}
+
+async function addComment({ flagId, author, authorName, body, writtenAt, imported }) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(
+    `INSERT INTO frs_comments (flag_id, author, author_name, body, written_at, imported)
+     VALUES ($1,$2,$3,$4,COALESCE($5, NOW()),$6) RETURNING ${COMMENT_COLS}`,
+    [flagId, author || null, authorName, body, writtenAt || null, !!imported]);
+  return toComment(rows[0]);
+}
+
+async function getCellHistory(storeId, metricKey, limit) {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT ${D('v.week_start')} AS week_start, l.fiscal_year, l.period, l.week, v.num, v.txt
+     FROM frs_values v
+     JOIN (SELECT DISTINCT ON (week_start) week_start, fiscal_year, period, week
+           FROM frs_week_loads ORDER BY week_start, loaded_at DESC) l ON l.week_start = v.week_start
+     WHERE v.store_id = $1 AND v.metric_key = $2 AND v.row_type = 'store'
+     ORDER BY v.week_start DESC LIMIT $3`, [storeId, metricKey, limit]);
+  const flags = (await p.query(`${FLAG_SQL} WHERE f.store_id = $1 AND f.metric_key = $2`, [storeId, metricKey])).rows.map(toFlag);
+  const ids = flags.map(f => f.id);
+  const comments = ids.length
+    ? (await p.query(`SELECT ${COMMENT_COLS} FROM frs_comments WHERE flag_id = ANY($1::uuid[]) ORDER BY written_at`, [ids])).rows.map(toComment)
+    : [];
+  return rows.map(r => {
+    const flag = flags.find(f => f.weekStart === r.week_start) || null;
+    return {
+      weekStart: r.week_start, year: r.fiscal_year, period: r.period, week: r.week,
+      num: num(r.num), text: r.txt, flag,
+      comments: flag ? comments.filter(c => c.flagId === flag.id) : [],
+    };
+  });
+}
+
+async function getAssignments() {
+  const p = getPool();
+  if (!p) return {};
+  const { rows } = await p.query(`SELECT store_id, store_name, area_coach, region_coach, vp FROM store_assignments`);
+  const out = {};
+  for (const r of rows) {
+    const id = normStoreId(r.store_id);
+    if (id) out[id] = r;
+  }
+  return out;
+}
+
+module.exports = {
+  initFrsDB, saveWeekLoad, upsertValues, getWeeks, getValues,
+  getMetrics, updateThreshold, addPeriodColumn, ensureMetric,
+  getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
+  addComment, getCellHistory, getAssignments,
+};
