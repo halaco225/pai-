@@ -20,6 +20,12 @@ test('initFrsDB creates the six tables and seeds without resetting thresholds', 
   expect(sqls().some(s => s.includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
 });
 
+test('saveReminder throws its own short error on a duplicate', async () => {
+  q.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+  await expect(frs.saveReminder({ weekStart: '2026-12-15', coach: 'Coach A', followUpId: '1', by: 'u' })).rejects.toThrow('Reminder already saved');
+  expect(q.mock.calls[0][0]).toContain('ON CONFLICT (week_start, coach) DO NOTHING');
+});
+
 test('deleteFlags cannot delete a flag that has comments', async () => {
   await frs.deleteFlags(['a']);
   expect(q.mock.calls[0][0]).toMatch(/NOT EXISTS[\s\S]*frs_comments/);

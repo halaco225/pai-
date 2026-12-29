@@ -3,7 +3,7 @@
 const fmt = n => String(Math.round(n * 100) / 100);
 
 const followUpText = ({ weekLabel, storeId, storeName, label, num }) =>
-  `FRS ${weekLabel}: ${[storeId, storeName].filter(Boolean).join(' ')}, ${label} ${num == null ? 'blank' : fmt(num)}. Needs your comment in P.AI.`;
+  `FRS ${weekLabel}: ${[storeId, storeName].filter(Boolean).join(' ')}, ${label} ${num == null ? 'blank' : typeof num === 'number' ? fmt(num) : num}. Needs your comment in P.AI.`;
 
 const summaryText = ({ weekLabel, count }) =>
   `FRS ${weekLabel}: ${count} ${count === 1 ? 'item is' : 'items are'} waiting for your comment in P.AI.`;

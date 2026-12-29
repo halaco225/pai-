@@ -240,7 +240,8 @@ router.post('/flag/:id/follow-up', wrap(async (req, res) => {
   const value = (await db.getValues(flag.weekStart)).find(v => v.rowType === 'store' && v.storeId === flag.storeId && v.metricKey === flag.metricKey);
   const text = fu.followUpText({
     weekLabel: week.label, storeId: flag.storeId, storeName: store.store_name,
-    label: metric ? metric.label : flag.metricKey, num: value ? value.num : null,
+    // A text or yes/no cell has no num; its text is the value.
+    label: metric ? metric.label : flag.metricKey, num: !value ? null : value.num != null ? value.num : value.text,
   });
   const fuId = await fu.createFollowUp(client, { text, assignedTo: store.area_coach, dueDate: due.date });
   res.json({ flag: await storeOrComplete(client, fuId, () => db.setFlagFollowUp(flag.id, fuId)) });

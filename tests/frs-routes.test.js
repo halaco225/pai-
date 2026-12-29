@@ -443,12 +443,11 @@ describe('tracker follow-ups', () => {
     errSpy.mockClear();
   });
 
-  test('remind: one row per coach in scope, skips a coach already reminded and a store with no coach', async () => {
+  test('remind: one row per coach in scope, skips a coach already reminded, ignores other regions', async () => {
     mockUser = regionX;
-    db.getAssignments.mockResolvedValue(withStore4);
     db.getFlags.mockResolvedValue([
       flag({ id: 'a1' }), flag({ id: 'a2', metricKey: 'otd' }), flag({ id: 'a3', metricKey: 'x', status: 'answered' }),
-      flag({ id: 'b1', storeId: '000002' }), flag({ id: 'c1', storeId: '000003' }), flag({ id: 'd1', storeId: '000004' }),
+      flag({ id: 'b1', storeId: '000002' }), flag({ id: 'c1', storeId: '000003' }),
     ]);
     db.getReminder.mockImplementation(async (ws, coach) => (coach === 'Coach B' ? { followUpId: '9' } : null));
     const res = await remind();
@@ -457,12 +456,26 @@ describe('tracker follow-ups', () => {
       ['Coach A', 'FRS P13W3: 2 items are waiting for your comment in P.AI.'],
     ]);
     expect(db.saveReminder).toHaveBeenCalledWith({ weekStart: WEEK, coach: 'Coach A', followUpId: '101', by: 'regionx' });
-    expect(res.body.sent).toEqual([{ coach: 'Coach A', count: 2 }]);
-    expect(res.body.skipped).toEqual(expect.arrayContaining([
-      { coach: 'Coach B', reason: 'already reminded' },
-      { coach: null, storeId: '000004', reason: 'no area coach' },
-    ]));
-    expect(res.body.skipped).toHaveLength(2);
+    expect(res.body).toEqual({ sent: [{ coach: 'Coach A', count: 2 }], skipped: [{ coach: 'Coach B', reason: 'already reminded' }] });
+  });
+
+  test('remind reports a store with no area coach under skipped', async () => {
+    mockUser = regionX;
+    db.getAssignments.mockResolvedValue(withStore4);
+    db.getFlags.mockResolvedValue([flag({ id: 'd1', storeId: '000004' })]);
+    const res = await remind();
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ sent: [], skipped: [{ coach: null, storeId: '000004', reason: 'no area coach' }] });
+    expect(tracker.calls).toEqual([]);
+  });
+
+  test('a text cell is sent with its text, not "blank"', async () => {
+    mockUser = regionX;
+    db.getFlag.mockResolvedValue(flag({ metricKey: 'p_ok' }));
+    db.getValues.mockResolvedValue([{ ...sv('000001', 'p_ok', null), text: 'No' }]);
+    db.getMetrics.mockResolvedValue([{ metricKey: 'p_ok', label: 'OK?', inputType: 'yesno' }]);
+    expect((await followUp()).status).toBe(200);
+    expect(tracker.inserts()[0].row.text).toBe('FRS P13W3: 000001 Store One, OK? No. Needs your comment in P.AI.');
   });
 
   test('remind by coach A -> 403', async () => {

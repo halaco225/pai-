@@ -275,12 +275,16 @@ async function getReminder(weekStart, coach) {
   return rows[0] ? { weekStart, coach, followUpId: rows[0].follow_up_id } : null;
 }
 
-// A plain INSERT: a second reminder for the same coach and week is an error, not an overwrite.
+// A second reminder for the same coach and week is an error, not an overwrite. Our own
+// error, not Postgres's: its duplicate-key detail would put the coach's name in the log.
 async function saveReminder({ weekStart, coach, followUpId, by }) {
   const p = getPool();
   if (!p) return null;
-  await p.query(`INSERT INTO frs_reminders (week_start, coach, follow_up_id, created_by) VALUES ($1,$2,$3,$4)`,
+  const res = await p.query(
+    `INSERT INTO frs_reminders (week_start, coach, follow_up_id, created_by) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (week_start, coach) DO NOTHING`,
     [weekStart, coach, followUpId, by || null]);
+  if (!res.rowCount) throw new Error('Reminder already saved');
   return { weekStart, coach, followUpId };
 }
 
