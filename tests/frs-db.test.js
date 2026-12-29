@@ -11,11 +11,12 @@ beforeEach(() => {
   getPool.mockReturnValue({ query: q });
 });
 
-test('initFrsDB creates the five tables and seeds without resetting thresholds', async () => {
+test('initFrsDB creates the six tables and seeds without resetting thresholds', async () => {
   await frs.initFrsDB();
-  for (const t of ['frs_week_loads', 'frs_values', 'frs_metrics', 'frs_flags', 'frs_comments']) {
+  for (const t of ['frs_week_loads', 'frs_values', 'frs_metrics', 'frs_flags', 'frs_comments', 'frs_reminders']) {
     expect(sqls().some(s => s.includes(`CREATE TABLE IF NOT EXISTS ${t}`))).toBe(true);
   }
+  expect(sqls()).toContain('ALTER TABLE frs_flags ADD COLUMN IF NOT EXISTS follow_up_id TEXT');
   expect(sqls().some(s => s.includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
 });
 
@@ -67,9 +68,9 @@ test('NUMERIC strings come back as numbers', async () => {
 });
 
 test('getFlag and getOpenFlags are camelCase', async () => {
-  const row = { id: 'f1', week_start: '2026-12-15', store_id: '000001', metric_key: 'm', origin: 'auto', status: 'waiting', comment_count: 2 };
+  const row = { id: 'f1', week_start: '2026-12-15', store_id: '000001', metric_key: 'm', origin: 'auto', status: 'waiting', comment_count: 2, follow_up_id: '55' };
   q.mockResolvedValueOnce({ rows: [row] });
-  expect(await frs.getFlag('f1')).toEqual({ id: 'f1', weekStart: '2026-12-15', storeId: '000001', metricKey: 'm', origin: 'auto', status: 'waiting', commentCount: 2 });
+  expect(await frs.getFlag('f1')).toEqual({ id: 'f1', weekStart: '2026-12-15', storeId: '000001', metricKey: 'm', origin: 'auto', status: 'waiting', commentCount: 2, followUpId: '55' });
   q.mockResolvedValueOnce({ rows: [{ ...row, num: '3', txt: null }] });
   const [o] = await frs.getOpenFlags();
   expect(o).toMatchObject({ weekStart: '2026-12-15', commentCount: 2, num: 3, text: null });

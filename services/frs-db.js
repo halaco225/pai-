@@ -17,12 +17,12 @@ const toValue = r => ({
   rowType: r.row_type, rowKey: r.row_key, storeId: r.store_id, rowOrder: r.row_order,
   metricKey: r.metric_key, num: num(r.num), text: r.txt, source: r.source,
 });
-const FLAG_SQL = `SELECT f.id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.origin, f.status,
+const FLAG_SQL = `SELECT f.id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.origin, f.status, f.follow_up_id,
   (SELECT COUNT(*)::int FROM frs_comments c WHERE c.flag_id = f.id) AS comment_count
   FROM frs_flags f`;
 const toFlag = r => ({
   id: r.id, weekStart: r.week_start, storeId: r.store_id, metricKey: r.metric_key,
-  origin: r.origin, status: r.status, commentCount: r.comment_count,
+  origin: r.origin, status: r.status, commentCount: r.comment_count, followUpId: r.follow_up_id || null,
 });
 const COMMENT_COLS = `id, flag_id, author, author_name, body, written_at, imported`;
 const toComment = r => ({
@@ -67,6 +67,13 @@ async function initFrsDB() {
     flag_id UUID NOT NULL REFERENCES frs_flags(id),
     author VARCHAR(50), author_name VARCHAR(100) NOT NULL, body TEXT NOT NULL,
     written_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), imported BOOLEAN NOT NULL DEFAULT FALSE
+  )`);
+  // The tracker's follow_ups.id, as text: it may be a number or a uuid there.
+  await p.query(`ALTER TABLE frs_flags ADD COLUMN IF NOT EXISTS follow_up_id TEXT`);
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_reminders (
+    week_start DATE, coach VARCHAR(100), follow_up_id TEXT NOT NULL,
+    created_by VARCHAR(50), created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (week_start, coach)
   )`);
   // DO NOTHING so a threshold an admin changed is never reset by a deploy.
   for (let i = 0; i < METRICS.length; i++) {
@@ -215,7 +222,7 @@ async function getOpenFlags() {
   const p = getPool();
   if (!p) return [];
   const { rows } = await p.query(
-    `SELECT f.id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.origin, f.status,
+    `SELECT f.id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.origin, f.status, f.follow_up_id,
        (SELECT COUNT(*)::int FROM frs_comments c WHERE c.flag_id = f.id) AS comment_count,
        v.num, v.txt
      FROM frs_flags f
@@ -252,6 +259,35 @@ async function setFlagStatus(id, status, by) {
   await p.query(`UPDATE frs_flags SET status = $2, status_by = $3, updated_at = NOW() WHERE id = $1`,
     [id, status, by || null]);
   return getFlag(id);
+}
+
+async function setFlagFollowUp(id, followUpId) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(`UPDATE frs_flags SET follow_up_id = $2, updated_at = NOW() WHERE id = $1`, [id, followUpId]);
+  return getFlag(id);
+}
+
+async function getReminder(weekStart, coach) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(`SELECT follow_up_id FROM frs_reminders WHERE week_start = $1 AND coach = $2`, [weekStart, coach]);
+  return rows[0] ? { weekStart, coach, followUpId: rows[0].follow_up_id } : null;
+}
+
+// A plain INSERT: a second reminder for the same coach and week is an error, not an overwrite.
+async function saveReminder({ weekStart, coach, followUpId, by }) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(`INSERT INTO frs_reminders (week_start, coach, follow_up_id, created_by) VALUES ($1,$2,$3,$4)`,
+    [weekStart, coach, followUpId, by || null]);
+  return { weekStart, coach, followUpId };
+}
+
+async function deleteReminder(weekStart, coach) {
+  const p = getPool();
+  if (!p) return 0;
+  return (await p.query(`DELETE FROM frs_reminders WHERE week_start = $1 AND coach = $2`, [weekStart, coach])).rowCount;
 }
 
 async function addComment({ flagId, author, authorName, body, writtenAt, imported }) {
@@ -331,5 +367,6 @@ module.exports = {
   initFrsDB, saveWeekLoad, upsertValues, getWeeks, getValues,
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
+  setFlagFollowUp, getReminder, saveReminder, deleteReminder,
   addComment, countImportedComments, getCellHistory, getAssignments, getWinScores,
 };

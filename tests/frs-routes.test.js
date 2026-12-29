@@ -17,8 +17,10 @@ jest.mock('../routes/auth', () => ({
 jest.mock('../services/frs-db');
 jest.mock('../services/parsers/frs-parser', () => ({ parseFrsFile: jest.fn() }));
 jest.mock('../services/parsers/frs-extras-parser', () => ({ parseSpeedFile: jest.fn(), parseRoutinesFile: jest.fn() }));
+jest.mock('../services/rc-db');
 
 const db = require('../services/frs-db');
+const rcDb = require('../services/rc-db');
 const { parseFrsFile } = require('../services/parsers/frs-parser');
 const { parseSpeedFile } = require('../services/parsers/frs-extras-parser');
 
@@ -271,7 +273,7 @@ describe('reading', () => {
     expect(res.body.rows.map(r => r.storeId)).toEqual(['000001']);
     expect(res.body.flags.map(f => f.storeId)).toEqual(['000001']);
     expect(res.body.rows[0].label).toBe('000001 Store One');
-    expect(res.body.can).toEqual({ upload: false, review: false, thresholds: false });
+    expect(res.body.can).toEqual({ upload: false, review: false, remind: false, thresholds: false });
   });
 
   test('GET /week adds a win_score cell from getWinScores', async () => {
@@ -327,5 +329,219 @@ describe('PUT /value', () => {
   test('a column without an input type -> 400; another store -> 403', async () => {
     expect((await put({ metricKey: 'rgm_hours', value: '3' })).status).toBe(400);
     expect((await put({ storeId: '000002', value: 'Yes' })).status).toBe(403);
+  });
+});
+
+describe('tracker follow-ups', () => {
+  // A fake Supabase client: records every insert and update, hands out ids 101, 102, ...
+  let tracker;
+  function fakeClient({ insertError, updateError } = {}) {
+    let next = 100;
+    const calls = [];
+    return {
+      calls,
+      inserts: () => calls.filter(c => c.op === 'insert'),
+      updates: () => calls.filter(c => c.op === 'update'),
+      from(table) {
+        return {
+          insert(row) {
+            calls.push({ table, op: 'insert', row });
+            return { select: () => ({ single: async () => (insertError ? { data: null, error: insertError } : { data: { id: ++next, ...row }, error: null }) }) };
+          },
+          update(row) {
+            const call = { table, op: 'update', row };
+            calls.push(call);
+            return { eq: async (col, val) => { call.eq = [col, val]; return { error: updateError || null }; } };
+          },
+        };
+      },
+    };
+  }
+  const tomorrow = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const followUp = body => request(app).post(`/api/frs/flag/${FLAG_ID}/follow-up`).send(body || {});
+  const remind = body => request(app).post(`/api/frs/week/${WEEK}/remind`).send(body || {});
+  const withStore4 = { ...assignments, '000004': { store_id: '000004', store_name: 'Store Four', area_coach: null, region_coach: 'Region X', vp: 'VP One' } };
+
+  beforeEach(() => {
+    tracker = fakeClient();
+    rcDb.getServiceClient.mockReturnValue(tracker);
+    db.getFlag.mockResolvedValue(flag());
+    db.setFlagFollowUp.mockImplementation(async (id, fuId) => flag({ followUpId: fuId }));
+  });
+
+  test('coach A -> 403 and nothing inserted', async () => {
+    const res = await followUp();
+    expect(res.status).toBe(403);
+    expect(tracker.calls).toEqual([]);
+  });
+
+  test('region X on a waiting flag: one row for the area coach, due tomorrow, id stored as text', async () => {
+    mockUser = regionX;
+    const res = await followUp();
+    expect(res.status).toBe(200);
+    expect(tracker.inserts()).toEqual([{ table: 'follow_ups', op: 'insert', row: {
+      text: 'FRS P13W3: 000001 Store One, RGM Hours 40. Needs your comment in P.AI.',
+      assigned_to: 'Coach A', status: 'open', source: 'frs', due_date: tomorrow(), due_time: null, notes: [],
+    } }]);
+    expect(db.setFlagFollowUp).toHaveBeenCalledWith(FLAG_ID, '101');
+    expect(res.body.flag.followUpId).toBe('101');
+  });
+
+  test('an answered flag -> 409', async () => {
+    mockUser = regionX;
+    db.getFlag.mockResolvedValue(flag({ status: 'answered' }));
+    const res = await followUp();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Nothing is waiting on this item');
+    expect(tracker.calls).toEqual([]);
+  });
+
+  test('twice -> 409 and only one row', async () => {
+    mockUser = regionX;
+    expect((await followUp()).status).toBe(200);
+    db.getFlag.mockResolvedValue(flag({ followUpId: '101' }));
+    const res = await followUp();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Already has a follow-up');
+    expect(tracker.inserts()).toHaveLength(1);
+  });
+
+  test('a past or malformed due date -> 400', async () => {
+    mockUser = regionX;
+    const past = await followUp({ dueDate: '2020-01-01' });
+    expect(past.status).toBe(400);
+    expect(past.body.error).toBe('Due date is in the past');
+    expect((await followUp({ dueDate: '2026-02-30' })).status).toBe(400);
+    expect((await followUp({ dueDate: 'tomorrow' })).status).toBe(400);
+    expect(tracker.calls).toEqual([]);
+  });
+
+  test('a store with no area coach -> 400', async () => {
+    mockUser = regionX;
+    db.getAssignments.mockResolvedValue(withStore4);
+    db.getFlag.mockResolvedValue(flag({ storeId: '000004' }));
+    const res = await followUp();
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('No area coach on this store');
+  });
+
+  test('no tracker client -> 503 and setFlagFollowUp not called', async () => {
+    mockUser = regionX;
+    rcDb.getServiceClient.mockReturnValue(null);
+    const res = await followUp();
+    expect(res.status).toBe(503);
+    expect(res.body.error).toBe('Tracker is not configured');
+    expect(db.setFlagFollowUp).not.toHaveBeenCalled();
+  });
+
+  test('storing the id fails -> the new follow-up is completed', async () => {
+    mockUser = regionX;
+    db.setFlagFollowUp.mockRejectedValue(new Error('db down'));
+    const res = await followUp();
+    expect(res.status).toBe(500);
+    expect(tracker.updates()).toEqual([expect.objectContaining({ table: 'follow_ups', row: expect.objectContaining({ status: 'done' }), eq: ['id', '101'] })]);
+    errSpy.mockClear();
+  });
+
+  test('remind: one row per coach in scope, skips a coach already reminded and a store with no coach', async () => {
+    mockUser = regionX;
+    db.getAssignments.mockResolvedValue(withStore4);
+    db.getFlags.mockResolvedValue([
+      flag({ id: 'a1' }), flag({ id: 'a2', metricKey: 'otd' }), flag({ id: 'a3', metricKey: 'x', status: 'answered' }),
+      flag({ id: 'b1', storeId: '000002' }), flag({ id: 'c1', storeId: '000003' }), flag({ id: 'd1', storeId: '000004' }),
+    ]);
+    db.getReminder.mockImplementation(async (ws, coach) => (coach === 'Coach B' ? { followUpId: '9' } : null));
+    const res = await remind();
+    expect(res.status).toBe(200);
+    expect(tracker.inserts().map(c => [c.row.assigned_to, c.row.text])).toEqual([
+      ['Coach A', 'FRS P13W3: 2 items are waiting for your comment in P.AI.'],
+    ]);
+    expect(db.saveReminder).toHaveBeenCalledWith({ weekStart: WEEK, coach: 'Coach A', followUpId: '101', by: 'regionx' });
+    expect(res.body.sent).toEqual([{ coach: 'Coach A', count: 2 }]);
+    expect(res.body.skipped).toEqual(expect.arrayContaining([
+      { coach: 'Coach B', reason: 'already reminded' },
+      { coach: null, storeId: '000004', reason: 'no area coach' },
+    ]));
+    expect(res.body.skipped).toHaveLength(2);
+  });
+
+  test('remind by coach A -> 403', async () => {
+    const res = await remind();
+    expect(res.status).toBe(403);
+    expect(tracker.calls).toEqual([]);
+  });
+
+  test('a comment that answers a flag with a follow-up completes it', async () => {
+    db.insertFlag.mockResolvedValue(flag({ followUpId: '55' }));
+    const res = await comment();
+    expect(res.status).toBe(200);
+    expect(tracker.updates()).toEqual([expect.objectContaining({ eq: ['id', '55'], row: expect.objectContaining({ status: 'done' }) })]);
+  });
+
+  test('the last waiting item answered also completes the coach reminder and drops its row', async () => {
+    db.insertFlag.mockResolvedValue(flag());
+    db.getReminder.mockResolvedValue({ followUpId: '77' });
+    db.getFlags.mockResolvedValue([flag({ status: 'answered' }), flag({ id: 'b1', storeId: '000002' })]);
+    expect((await comment()).status).toBe(200);
+    expect(tracker.updates().map(c => c.eq)).toEqual([['id', '77']]);
+    expect(db.deleteReminder).toHaveBeenCalledWith(WEEK, 'Coach A');
+  });
+
+  test('a waiting item left for that coach keeps the reminder', async () => {
+    db.insertFlag.mockResolvedValue(flag());
+    db.getReminder.mockResolvedValue({ followUpId: '77' });
+    db.getFlags.mockResolvedValue([flag({ status: 'answered' }), flag({ id: 'a2', metricKey: 'otd' })]);
+    expect((await comment()).status).toBe(200);
+    expect(tracker.calls).toEqual([]);
+    expect(db.deleteReminder).not.toHaveBeenCalled();
+  });
+
+  test('a tracker error while completing still returns 200 with the comment, and logs ids only', async () => {
+    tracker = fakeClient({ updateError: { message: 'down' } });
+    rcDb.getServiceClient.mockReturnValue(tracker);
+    db.insertFlag.mockResolvedValue(flag({ followUpId: '55' }));
+    const res = await comment();
+    expect(res.status).toBe(200);
+    expect(res.body.comment.body).toBe('Short a manager');
+    expect(errSpy.mock.calls).toEqual([['[FRS] tracker follow-up not completed for flag', FLAG_ID]]);
+    errSpy.mockClear();
+  });
+
+  test('close on a waiting flag with a follow-up completes it', async () => {
+    mockUser = regionX;
+    db.getFlag.mockResolvedValue(flag({ followUpId: '55' }));
+    const res = await request(app).post(`/api/frs/flag/${FLAG_ID}/close`);
+    expect(res.status).toBe(200);
+    expect(tracker.updates().map(c => c.eq)).toEqual([['id', '55']]);
+  });
+
+  test('reopening clears follow_up_id and leaves the old follow-up alone', async () => {
+    mockUser = regionX;
+    db.getFlag.mockResolvedValue(flag({ status: 'closed', followUpId: '55' }));
+    const res = await request(app).post(`/api/frs/flag/${FLAG_ID}/reopen`);
+    expect(res.status).toBe(200);
+    expect(db.setFlagFollowUp).toHaveBeenCalledWith(FLAG_ID, null);
+    expect(tracker.calls).toEqual([]);
+  });
+
+  test('a re-upload that removes a flag with a follow-up completes it and creates none', async () => {
+    mockUser = regionX;
+    parseFrsFile.mockReturnValue({ values: [sv('000001', 'rgm_hours', 50)], unknownHeaders: [], storeCount: 1 });
+    db.getValues.mockResolvedValue([sv('000001', 'rgm_hours', 50)]);
+    db.getFlags.mockResolvedValue([flag({ followUpId: '55' })]);
+    db.deleteFlags.mockResolvedValue(1);
+    const res = await upload({ kind: 'frs', weekStart: WEEK });
+    expect(res.status).toBe(200);
+    expect(tracker.inserts()).toEqual([]);
+    expect(tracker.updates().map(c => c.eq)).toEqual([['id', '55']]);
+  });
+
+  test('GET /week carries followUpId on flags, can.remind and the waiting coach count', async () => {
+    mockUser = regionX;
+    db.getFlags.mockResolvedValue([flag({ followUpId: '55' }), flag({ id: 'b1', storeId: '000002' }), flag({ id: 'c1', storeId: '000003' })]);
+    const res = await request(app).get(`/api/frs/week/${WEEK}`);
+    expect(res.body.flags[0].followUpId).toBe('55');
+    expect(res.body.can.remind).toBe(true);
+    expect(res.body.coachesWaiting).toBe(2);
   });
 });
