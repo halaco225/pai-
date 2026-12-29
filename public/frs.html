@@ -190,8 +190,8 @@
   const DIRS = ['below', 'above', 'outside'];
 
   let weeks = [];        // GET /weeks, newest first
-  let weekStart = null;  // selected week
-  let data = null;       // GET /week/:weekStart
+  let wanted = null;     // the week most recently asked for
+  let data = null;       // GET /week/:weekStart, the week on screen
   let openItems = [];    // GET /open
   let view = 'sheet';
   let panel = null;      // { storeId, metricKey, history }
@@ -241,6 +241,8 @@
   const metricOf = key => (data ? data.metrics.find(m => m.metricKey === key) : null);
   const rowOf = storeId => (data ? data.rows.find(r => r.rowType === 'store' && r.storeId === storeId) : null);
   const flagOf = (storeId, key) => (data ? data.flags.find(f => f.storeId === storeId && f.metricKey === key) : null);
+  // Every write takes its week from here: the week whose numbers are on screen.
+  const shownWeek = () => (data ? data.week.weekStart : null);
   const colourOf = f => (f && f.status !== 'cleared' ? 'st-' + f.status : '');
 
   // ── Loading ───────────────────────────────────────────────────────────────
@@ -260,38 +262,52 @@
     try { weeks = (await api('/weeks')).weeks; } catch (e) { showError(e.message); }
   }
 
+  // Load a week. `data` (and so the week every write sends) changes only when
+  // this request succeeds and is still the latest one asked for.
+  async function loadWeek(ws) {
+    wanted = ws;
+    try {
+      const d = await api('/week/' + ws);
+      if (wanted !== ws) return false;
+      data = d;
+      showError('');
+      return true;
+    } catch (e) {
+      if (wanted === ws) showError(e.message);
+      return false;
+    }
+  }
+
   // No week loaded yet: the server knows the fiscal calendar, so offer it this
   // week's Tuesday, then Thursday (some fiscal years start on a Thursday).
   async function findCurrentWeek() {
-    let lastErr = null;
-    for (const d of [lastDay(2), lastDay(4)]) {
-      try { weekStart = d; data = await api('/week/' + d); lastErr = null; break; } catch (e) { lastErr = e; data = null; }
-    }
-    if (lastErr) showError(lastErr.message);
-    $('upWeek').value = weekStart;
+    const tries = [lastDay(2), lastDay(4)];
+    for (const d of tries) if (await loadWeek(d)) break;
+    $('upWeek').value = shownWeek() || tries[0];
     await refreshOpen();
     render();
   }
 
   async function selectWeek(ws) {
-    weekStart = ws;
-    $('upWeek').value = ws;
-    await refresh();
+    if (await loadWeek(ws)) $('upWeek').value = ws;
+    await afterLoad();
   }
 
   async function refreshOpen() {
     try { openItems = (await api('/open')).items; } catch (e) { showError(e.message); }
   }
 
-  // Re-read everything the last write could have changed, then redraw.
-  async function refresh() {
-    try {
-      const [d, o] = await Promise.all([api('/week/' + weekStart), api('/open')]);
-      data = d; openItems = o.items;
-    } catch (e) { showError(e.message); }
+  async function afterLoad() {
+    await refreshOpen();
     if (panel && !rowOf(panel.storeId)) panel = null;
     if (panel) await loadHistory();
     render();
+  }
+
+  // Re-read everything the last write could have changed, then redraw.
+  async function refresh() {
+    if (data) await loadWeek(shownWeek());
+    await afterLoad();
   }
 
   async function loadHistory() {
@@ -302,9 +318,11 @@
   }
 
   // A write, then a fresh read so the sheet, counts and panel match the server.
-  async function write(fn) {
+  // `done` runs after the write succeeds and before the redraw.
+  async function write(fn, done) {
     showError('');
     try { await fn(); } catch (e) { showError(e.message); return false; }
+    if (done) done();
     await refresh();
     // The redraw replaced the button that had focus; keep the keyboard in the panel.
     if (panel && document.activeElement === document.body && $('panelTitle')) $('panelTitle').focus();
@@ -335,7 +353,7 @@
   }
 
   function renderBar() {
-    const i = weeks.findIndex(w => w.weekStart === weekStart);
+    const i = weeks.findIndex(w => w.weekStart === shownWeek());
     $('prevWeek').disabled = i < 0 || i >= weeks.length - 1;
     $('nextWeek').disabled = i <= 0;
     const w = data && data.week;
@@ -421,12 +439,21 @@
         el('div', { class: 'what' }, [it.storeId, it.storeName].filter(Boolean).join(' ') + ' · ' + it.label),
         el('div', { class: 'val' }, 'Value: ' + value),
         el('div', { class: 'frs-field' }, el('label', { for: id }, 'Your comment'), box),
-        el('div', { class: 'frs-field' }, el('button', { type: 'button', class: 'btn btn-primary', onclick: () =>
-          write(() => send('POST', '/comment', { weekStart: it.weekStart, storeId: it.storeId, metricKey: it.metricKey, body: box.value }))
-            .then(ok => { if (ok) box.value = ''; }),
-        }, 'Save'))));
+        el('div', { class: 'frs-field' },
+          commentButton('Save', box, { weekStart: it.weekStart, storeId: it.storeId, metricKey: it.metricKey }))));
     }
     return out;
+  }
+
+  // Posts one comment: the button waits for the answer, and a saved comment
+  // leaves its box before the redraw so it is not carried over as a draft.
+  function commentButton(text, box, where) {
+    const btn = el('button', { type: 'button', class: 'btn btn-primary', onclick: async () => {
+      btn.disabled = true;
+      try { await write(() => send('POST', '/comment', { ...where, body: box.value }), () => { box.value = ''; }); }
+      finally { btn.disabled = false; }
+    } }, text);
+    return btn;
   }
 
   // ── Cell panel ────────────────────────────────────────────────────────────
@@ -464,7 +491,7 @@
     const isFrsCell = !!cell && key !== 'win_score';
     const hasValue = !!cell && (cell.num != null || cell.text != null);
     const history = panel.history || [];
-    const thisWeek = history.find(h => h.weekStart === weekStart);
+    const thisWeek = history.find(h => h.weekStart === shownWeek());
 
     const kids = [
       el('div', { class: 'panel-head' },
@@ -484,7 +511,7 @@
       kids.push(el('div', { class: 'panel-section' },
         el('div', { class: 'frs-field' }, el('label', { for: id }, label), input),
         el('div', { class: 'frs-field' }, el('button', { type: 'button', class: 'btn btn-primary', onclick: () =>
-          write(() => send('PUT', '/value', { weekStart, storeId: panel.storeId, metricKey: key, value: input.value })),
+          write(() => send('PUT', '/value', { weekStart: shownWeek(), storeId: panel.storeId, metricKey: key, value: input.value })),
         }, 'Save value'))));
     }
 
@@ -497,17 +524,15 @@
       const box = el('textarea', { id, 'data-draft': id, maxLength: 4000 });
       kids.push(el('div', { class: 'panel-section' },
         el('div', { class: 'frs-field' }, el('label', { for: id }, 'Add a comment'), box),
-        el('div', { class: 'frs-field' }, el('button', { type: 'button', class: 'btn btn-primary', onclick: () =>
-          write(() => send('POST', '/comment', { weekStart, storeId: panel.storeId, metricKey: key, body: box.value }))
-            .then(ok => { if (ok) box.value = ''; }),
-        }, 'Save comment'))));
+        el('div', { class: 'frs-field' },
+          commentButton('Save comment', box, { weekStart: shownWeek(), storeId: panel.storeId, metricKey: key }))));
     }
 
     // Only the moves nextStatus allows from this status.
     if (data.can.review && isFrsCell) {
       const act = (text, fn) => el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => write(fn) }, text);
       const move = a => () => send('POST', `/flag/${encodeURIComponent(f.id)}/${a}`, {});
-      const btns = !f ? [act('Flag this', () => send('POST', '/flag', { weekStart, storeId: panel.storeId, metricKey: key }))]
+      const btns = !f ? [act('Flag this', () => send('POST', '/flag', { weekStart: shownWeek(), storeId: panel.storeId, metricKey: key }))]
         : status === 'waiting' ? [act('Clear flag', move('clear')), act('Close', move('close'))]
         : status === 'answered' ? [act('Close', move('close'))]
         : status === 'closed' || status === 'cleared' ? [act('Reopen', move('reopen'))]
@@ -544,7 +569,8 @@
       const save = () => {
         const t = val.value.trim();
         return write(() => send('PUT', '/metrics/' + encodeURIComponent(m.metricKey), {
-          dir: dir.value || null, threshold: t === '' ? null : Number(t), active: on.checked,
+          // No direction means no threshold: the server accepts dir null only with threshold null.
+          dir: dir.value || null, threshold: !dir.value || t === '' ? null : Number(t), active: on.checked,
         }));
       };
       return el('tr', null, el('th', { scope: 'row' }, m.label), el('td', null, dir), el('td', null, val), el('td', null, on),
@@ -600,11 +626,11 @@
 
   // ── Wiring ────────────────────────────────────────────────────────────────
   $('prevWeek').addEventListener('click', () => {
-    const i = weeks.findIndex(w => w.weekStart === weekStart);
+    const i = weeks.findIndex(w => w.weekStart === shownWeek());
     if (i >= 0 && i < weeks.length - 1) selectWeek(weeks[i + 1].weekStart);
   });
   $('nextWeek').addEventListener('click', () => {
-    const i = weeks.findIndex(w => w.weekStart === weekStart);
+    const i = weeks.findIndex(w => w.weekStart === shownWeek());
     if (i > 0) selectWeek(weeks[i - 1].weekStart);
   });
   $('viewSheet').addEventListener('click', () => { view = 'sheet'; render(); });
