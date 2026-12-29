@@ -19,15 +19,17 @@ function parseExtras(rows, { kind, source, storeHeaders, cols }) {
     if (i < 0) throw miss(name);
     return i;
   });
-  const values = [];
+  const values = [], seen = new Set();
   for (const row of rows.slice(hr + 1)) {
     const storeId = row && normStoreId(row[storeCol]);
-    if (!storeId) continue;
+    if (!storeId || seen.has(storeId)) continue;
+    seen.add(storeId);
     cols.forEach(([, metricKey, scale], k) => {
       const c = row[idx[k]];
       if (isEmpty(c)) return;
       const v = cellValue(c);
-      if (v.num !== null) v.num *= scale;
+      // A cell written with a % sign is already a percentage.
+      if (v.num !== null && scale !== 1 && !(typeof c === 'string' && c.includes('%'))) v.num = Math.round(v.num * scale * 1e4) / 1e4;
       values.push({ rowType: 'store', rowKey: storeId, storeId, rowOrder: 0, metricKey, ...v, source });
     });
   }

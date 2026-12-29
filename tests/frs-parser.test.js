@@ -54,3 +54,39 @@ test('a repeated header keeps the first column', () => {
 });
 test('a sheet with no header row gives nothing', () =>
   expect(parseFrsRows([['S000001 - First St', 1, 2]])).toMatchObject({ values: [], storeCount: 0 }));
+
+const H = [null, 'Net Sales', 'RGM Hours'];
+const keys = (vals, mk) => vals.filter(v => v.metricKey === mk).map(v => v.rowKey);
+test('a blank-label row with numbers is not a store', () => {
+  const r = parseFrsRows([[null, null, null, null, 'Net Sales', 'RGM Hours'], [null, null, null, null, 5000, 90]]);
+  expect(r).toMatchObject({ values: [], storeCount: 0 });
+});
+test('a repeated total label in one block gets a suffix; across blocks it is one key', () => {
+  const r = parseFrsRows([H, ['Total', 1], ['Total', 2], ['Total', 3], [null, 'Count', 'LY Count'], ['Total', 9]]);
+  expect(keys(r.values, 'net_sales')).toEqual(['Total', 'Total (2)', 'Total (3)']);
+  expect(keys(r.values, 'guest_count')).toEqual(['Total']);
+});
+test('a store repeated in one block: first row wins', () => {
+  const r = parseFrsRows([H, ['S000001', 1], ['S000001', 2]]);
+  expect(r.values.map(v => v.num)).toEqual([1]);
+  expect(r.storeCount).toBe(1);
+});
+test('two headers resolving to one key: first column wins, unknown reported once', () => {
+  const a = parseFrsRows([[null, 'Net Sales', 'Ttl Labor Var %', 'COS Var %', 'COS Var w/ .7% Waste'], ['S000001', 1, 2, 3, 4]]);
+  expect(a.values.filter(v => v.metricKey === 'cos_var_pct').map(v => v.num)).toEqual([3]);
+  const b = parseFrsRows([[null, 'Net Sales', 'Foo Bar', 'FOO BAR'], ['S000001', 1, 2, 3]]);
+  expect(b.unknownHeaders).toEqual([{ block: 'top', header: 'Foo Bar', key: 'x_top_foo_bar' }]);
+});
+test('a second header row of the same block later in the sheet takes over the columns', () => {
+  const r = parseFrsRows([H, ['S000001', 1, 2], [null, 'Net Sales', 'COS %'], ['S000002', 5, 6]]);
+  expect(pick(r.values, '000002', 'cos_pct').num).toBe(6);
+  expect(pick(r.values, '000002', 'rgm_hours')).toBeUndefined();
+});
+test('a store in the top block only is still counted', () =>
+  expect(parseFrsRows([H, ['S000001', 1], [null, 'Count', 'LY Count'], ['S000002', 1]]).storeCount).toBe(2));
+test('a store label with trailing spaces matches', () =>
+  expect(parseFrsRows([H, ['S000001 - First St   ', 1]]).values[0].storeId).toBe('000001'));
+test('a numeric header cell is looked up as text', () => {
+  const r = parseFrsRows([[null, 'Net Sales', 2024], ['S000001', 1, 2]]);
+  expect(r.unknownHeaders).toEqual([{ block: 'top', header: '2024', key: 'x_top_2024' }]);
+});

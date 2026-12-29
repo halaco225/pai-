@@ -25,32 +25,45 @@ function blockOf(row) {
 }
 
 function parseFrsRows(rows) {
-  const values = [], unknownHeaders = [], stores = new Set(), order = new Map();
+  const values = [], unknownHeaders = [], stores = new Set();
+  const seen = { top: new Set(), bottom: new Set() }; // store ids already read in each block
+  const totals = { top: {}, bottom: {} };             // label -> times seen in each block
+  const order = new Map();
   let block = null, cols = [];
   rows.forEach((row, r) => {
     row = row || [];
     const b = blockOf(row);
     if (b) {
-      block = b; cols = []; const seen = new Set();
+      block = b; cols = []; const keys = new Set();
       row.forEach((h, i) => {
-        if (isEmpty(h) || seen.has(String(h).trim())) return;
-        seen.add(String(h).trim());
-        const { key, known } = metricKeyForHeader(b, h);
+        if (isEmpty(h)) return;
+        const text = String(h).trim();
+        const { key, known } = metricKeyForHeader(b, text);
+        if (keys.has(key)) return;
+        keys.add(key);
         cols.push({ i, key });
-        if (!known && !unknownHeaders.some(u => u.block === b && u.key === key)) unknownHeaders.push({ block: b, header: String(h).trim(), key });
+        if (!known && !unknownHeaders.some(u => u.block === b && u.key === key)) unknownHeaders.push({ block: b, header: text, key });
       });
       return;
     }
-    if (!block) return;
-    const li = row.findIndex(c => !isEmpty(c));
+    if (!block || !cols.length) return;
+    // The label sits left of the first header column; a blank-label row is not a store.
+    const li = row.slice(0, cols[0].i).findIndex(c => !isEmpty(c));
     if (li < 0) return;
     const label = String(row[li]).trim();
     const storeId = normStoreId(label);
-    const cells = cols.filter(c => c.i !== li && !isEmpty(row[c.i]));
+    const cells = cols.filter(c => !isEmpty(row[c.i]));
     if (!storeId && !cells.length) return;
-    const rowKey = storeId || label;
+    let rowKey = storeId || label;
+    if (storeId) {
+      if (seen[block].has(storeId)) return;
+      seen[block].add(storeId);
+      stores.add(storeId);
+    } else {
+      const n = totals[block][label] = (totals[block][label] || 0) + 1;
+      if (n > 1) rowKey = `${label} (${n})`;
+    }
     if (!order.has(rowKey)) order.set(rowKey, r);
-    if (storeId) stores.add(storeId);
     for (const { i, key } of cells) {
       values.push({ rowType: storeId ? 'store' : 'total', rowKey, storeId, rowOrder: order.get(rowKey), metricKey: key, ...cellValue(row[i]), source: 'frs' });
     }
