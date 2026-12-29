@@ -37,7 +37,8 @@ const MOVES = {
 };
 
 function nextStatus(current, action) {
-  const next = MOVES[action] && MOVES[action][current];
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const next = own(MOVES, action) && own(MOVES[action], current) ? MOVES[action][current] : null;
   if (!next) throw new Error(`Cannot ${action} a ${current} flag`);
   return next;
 }
