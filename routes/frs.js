@@ -11,6 +11,8 @@ const db = require('../services/frs-db');
 const { normStoreId, weekFromDate, weekFromParts } = require('../services/frs-week');
 const { parseFrsFile } = require('../services/parsers/frs-parser');
 const { parseSpeedFile, parseRoutinesFile } = require('../services/parsers/frs-extras-parser');
+const other = require('../services/parsers/frs-other-parser');
+const { suggest } = require('../services/frs-other-ai');
 const { nextStatus } = require('../services/frs-flags');
 const access = require('../services/frs-access');
 const fu = require('../services/frs-followups');
@@ -22,6 +24,8 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 25 * 1024 * 1024 } });
 
 const PARSERS = { frs: parseFrsFile, speed: parseSpeedFile, hutbot: parseRoutinesFile };
+const SHEETS = ['.xlsx', '.xls', '.csv'];
+const DIRS = ['below', 'above', 'outside'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIONS = ['close', 'reopen', 'clear'];
 
@@ -332,7 +336,7 @@ const uploader = (req, res, next) => {
 router.post('/upload', uploader, wrap(async (req, res) => {
   try {
     if (!req.file) return fail(res, 400, 'No file provided');
-    if (!['.xlsx', '.xls', '.csv'].includes(path.extname(req.file.originalname).toLowerCase())) return fail(res, 400, 'Not a spreadsheet');
+    if (!SHEETS.includes(path.extname(req.file.originalname).toLowerCase())) return fail(res, 400, 'Not a spreadsheet');
     const parse = Object.prototype.hasOwnProperty.call(PARSERS, req.body.kind) ? PARSERS[req.body.kind] : null;
     if (!parse) return fail(res, 400, 'Unknown kind');
     const week = weekOf(req.body.weekStart);
@@ -343,6 +347,91 @@ router.post('/upload', uploader, wrap(async (req, res) => {
     // A wrong file or an empty template must not load totals or mark the week as loaded.
     if (req.body.kind === 'frs' && !parsed.storeCount) return fail(res, 400, 'No stores found in that file');
     res.json(await loadParsed({ weekStart: week.weekStart, kind: req.body.kind, parsed, fileName: req.file.originalname, loadedBy: req.session.user.username }));
+  } finally {
+    if (req.file) fs.unlink(req.file.path, () => {});
+  }
+}));
+
+// ── Other file: any one-off sheet, lined up by store. The preview writes nothing and
+// keeps nothing; the load is sent the file again with the columns the user chose.
+const otherWeek = req => {
+  if (!req.file) return { error: 'No file provided' };
+  if (!SHEETS.includes(path.extname(req.file.originalname).toLowerCase())) return { error: 'Not a spreadsheet' };
+  return weekOf(req.body.weekStart) || { error: 'Not the start of a fiscal week' };
+};
+const assignedIds = async () => new Set(Object.keys(await db.getAssignments()));
+
+router.post('/upload/other/preview', uploader, wrap(async (req, res) => {
+  try {
+    const week = otherWeek(req);
+    if (week.error) return fail(res, 400, week.error);
+    const instructions = typeof req.body.instructions === 'string' ? req.body.instructions.trim() : '';
+    if (instructions.length > 1000) return fail(res, 400, 'Instructions are too long');
+    const known = await assignedIds();
+    let rows, p;
+    try { rows = other.readRows(req.file.path); p = other.propose(rows, known); } catch (e) { return fail(res, 400, e.message); }
+
+    let columns = p.columns.map(c => ({ index: c.index, header: c.header, label: c.header, include: true, dir: null, threshold: null, samples: c.samples }));
+    let note = null;
+    if (instructions) {
+      try {
+        const s = await suggest({ headers: p.columns.map(c => ({ index: c.index, header: c.header })), sampleRows: rows.slice(p.headerRow + 1, p.headerRow + 9), instructions });
+        const chosen = new Map(s.columns.map(c => [c.index, c]));
+        // A column the answer leaves out is not brought in.
+        columns = columns.map(c => {
+          const g = chosen.get(c.index);
+          return g ? { ...c, label: g.label, include: g.include, dir: g.dir, threshold: g.threshold } : { ...c, include: false };
+        });
+        note = s.note;
+      } catch (e) {
+        note = 'Could not read the instructions; showing every column.';
+      }
+    }
+    const head = rows[p.headerRow] || [];
+    res.json({
+      fileName: req.file.originalname, storeHeader: head[p.storeCol] == null ? '' : String(head[p.storeCol]).trim(),
+      columns, matched: p.matched, unmatched: p.unmatched, unmatchedSamples: p.unmatchedSamples, note,
+      headerRow: p.headerRow, storeCol: p.storeCol,
+    });
+  } finally {
+    if (req.file) fs.unlink(req.file.path, () => {});
+  }
+}));
+
+router.post('/upload/other', uploader, wrap(async (req, res) => {
+  try {
+    const week = otherWeek(req);
+    if (week.error) return fail(res, 400, week.error);
+    let mapping = null;
+    try { mapping = JSON.parse(req.body.mapping); } catch (e) { /* Bad mapping below */ }
+    if (!mapping || typeof mapping !== 'object' || !Array.isArray(mapping.columns)) return fail(res, 400, 'Bad mapping');
+    if (!mapping.columns.length) return fail(res, 400, 'Pick at least one column');
+    if (mapping.columns.length > 40) return fail(res, 400, 'Too many columns');
+    const user = req.session.user;
+    const known = await assignedIds();
+    // Only index and label are read from each column: the key is made from the label.
+    const picked = mapping.columns.map(c => ({ index: c && c.index, label: c && c.label }));
+    let applied;
+    try { applied = other.apply(other.readRows(req.file.path), { headerRow: mapping.headerRow, storeCol: mapping.storeCol, columns: picked }, known); } catch (e) { return fail(res, 400, e.message); }
+    if (!applied.storeCount) return fail(res, 400, 'No stores matched');
+
+    // A rule is set only by someone who may edit thresholds, and never over one already there.
+    const mayRule = access.canEditThresholds(user);
+    const rulesSkipped = [];
+    for (const [i, col] of applied.columns.entries()) {
+      const { dir, threshold } = mapping.columns[i];
+      const wantsRule = DIRS.includes(dir) && typeof threshold === 'number' && Number.isFinite(threshold);
+      const existing = wantsRule ? await db.getMetric(col.key) : null;
+      await db.ensureMetric(col.key, col.label, 'extra', { year: week.year, period: week.period });
+      if (!wantsRule) continue;
+      if (mayRule && (!existing || !existing.dir)) await db.updateThreshold(col.key, { dir, threshold, active: existing ? existing.active !== false : true });
+      else rulesSkipped.push(col.label);
+    }
+    const r = await loadParsed({
+      weekStart: week.weekStart, kind: 'other', parsed: { values: applied.values, storeCount: applied.storeCount },
+      fileName: req.file.originalname, loadedBy: user.username,
+    });
+    res.json({ ...r, columns: applied.columns, rulesSkipped });
   } finally {
     if (req.file) fs.unlink(req.file.path, () => {});
   }

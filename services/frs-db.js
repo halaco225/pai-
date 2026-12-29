@@ -216,9 +216,18 @@ async function addPeriodColumn({ year, period, label, inputType, createdBy }) {
   return toMetric(rows[0]);
 }
 
-async function ensureMetric(key, label, block) {
+// scope { year, period }: the column belongs to that period only, as addPeriodColumn's do.
+// An existing key is left as it is.
+async function ensureMetric(key, label, block, scope) {
   const p = getPool();
   if (!p) return null;
+  if (scope) {
+    await p.query(
+      `INSERT INTO frs_metrics (metric_key, label, block, sort, fiscal_year, period)
+       VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics),$4,$5) ON CONFLICT (metric_key) DO NOTHING`,
+      [String(key).slice(0, 60), String(label).slice(0, 80), block, scope.year, scope.period]);
+    return { key };
+  }
   await p.query(
     `INSERT INTO frs_metrics (metric_key, label, block, sort)
      VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics)) ON CONFLICT (metric_key) DO NOTHING`,

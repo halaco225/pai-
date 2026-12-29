@@ -19,6 +19,7 @@
   .load-notes li { margin: 2px 0; }
   #err { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); font-size: 13px; }
   .frs-tools { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; margin-bottom: 12px; }
+  .frs-tools[hidden] { display: none; }
   .frs-tools label, .frs-field label { display: block; font-size: 11px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
   .frs-tools input, .frs-field input, .frs-field select, .frs-field textarea, .thr-table input, .thr-table select {
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary);
@@ -80,6 +81,13 @@
   .thr-table { border-collapse: collapse; font-size: 12px; margin-top: 10px; }
   .thr-table th, .thr-table td { padding: 4px 6px; text-align: left; color: var(--text-primary); border-bottom: 1px solid var(--border); }
   .thr-table input[type="number"] { width: 90px; }
+  #otherDlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 48px); box-sizing: border-box; padding: 20px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border); border-radius: 10px; }
+  #otherDlg::backdrop { background: rgba(0,0,0,0.5); }
+  #otherDlg h2 { font-size: 16px; margin: 0 0 8px; }
+  #otherDlg p { font-size: 13px; margin: 6px 0; }
+  #otherErr { padding: 8px 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); }
+  .other-wrap { overflow-x: auto; max-width: 100%; }
+  .other-wrap .samples { color: var(--text-secondary); white-space: nowrap; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 </style>
 </head>
@@ -161,6 +169,9 @@
           <label for="upHutbot">Hut Bot routines summary</label>
           <input type="file" id="upHutbot" data-kind="hutbot" accept=".xlsx,.xls,.csv" />
         </div>
+        <div>
+          <button class="btn btn-secondary" id="otherBtn" type="button">Other file…</button>
+        </div>
       </div>
       <div id="uploadNote" aria-live="polite"></div>
 
@@ -194,6 +205,31 @@
 </div>
 
 <aside id="panel" role="dialog" aria-labelledby="panelTitle" hidden></aside>
+
+<dialog id="otherDlg" aria-modal="true" aria-labelledby="otherTitle">
+  <h2 id="otherTitle">Other file</h2>
+  <p id="otherErr" role="alert" hidden></p>
+  <div id="otherStep1">
+    <div class="frs-field">
+      <label for="otherFile">File</label>
+      <input type="file" id="otherFile" accept=".xlsx,.xls,.csv" />
+    </div>
+    <div class="frs-field">
+      <label for="otherWeek">Week starting</label>
+      <input type="date" id="otherWeek" />
+    </div>
+    <div class="frs-field">
+      <label for="otherInstr">Instructions (optional)</label>
+      <textarea id="otherInstr" maxlength="1000" aria-describedby="otherHint"></textarea>
+      <p class="week-range" id="otherHint">For example: only bring in Cheese Variance, and flag anything over 2</p>
+    </div>
+    <div class="frs-field actions">
+      <button class="btn btn-primary" id="otherPreview" type="button">Preview</button>
+      <button class="btn btn-ghost" id="otherCancel" type="button">Cancel</button>
+    </div>
+  </div>
+  <div id="otherStep2" hidden></div>
+</dialog>
 
 <script>
   const STATUS_TEXT = { waiting: 'waiting for a comment', answered: 'answered', closed: 'closed', cleared: 'flag cleared' };
@@ -768,6 +804,126 @@
     }
   }
 
+  // ── Other file ────────────────────────────────────────────────────────────
+  // Step 1 sends the file for a preview, which writes nothing; Load sends it again
+  // with the columns chosen. `other` holds the file, its week and the preview.
+  let other = null;
+  function otherError(msg) { $('otherErr').textContent = msg; $('otherErr').hidden = !msg; }
+
+  function openOther() {
+    other = null;
+    otherError('');
+    $('otherWeek').value = $('upWeek').value;
+    $('otherStep1').hidden = false;
+    $('otherStep2').hidden = true;
+    $('otherStep2').replaceChildren();
+    $('otherDlg').showModal();
+    $('otherFile').focus();
+  }
+  function closeOther() { $('otherDlg').close(); }
+  // The dialog gives focus back to the button that opened it.
+  $('otherDlg').addEventListener('close', () => $('otherBtn').focus());
+
+  async function previewOther() {
+    const file = $('otherFile').files[0];
+    const ws = $('otherWeek').value;
+    otherError('');
+    if (!file) return otherError('Pick a file first');
+    if (!ws) return otherError('Pick the week starting date first');
+    const btn = $('otherPreview');
+    btn.disabled = true;
+    btn.textContent = 'Reading…';
+    try {
+      const week = [lastEnded, data && data.week].find(x => x && x.weekStart === ws) || (await api('/week/' + ws)).week;
+      const fd = new FormData();
+      fd.append('weekStart', ws);
+      fd.append('instructions', $('otherInstr').value);
+      fd.append('file', file);
+      const preview = await api('/upload/other/preview', { method: 'POST', body: fd });
+      other = { file, ws, week, preview };
+      renderOtherStep2();
+    } catch (e) {
+      otherError(e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Preview';
+    }
+  }
+
+  function renderOtherStep2() {
+    const p = other.preview;
+    const rules = !!(data && data.can.thresholds);
+    const w = other.week;
+    const load = el('button', { type: 'button', class: 'btn btn-primary' },
+      `Load into ${weekName(w.period, w.week)} (${shortDay(w.weekStart)} – ${shortDay(w.weekEnd)})`);
+    const rows = p.columns.map(c => {
+      const id = 'oc-' + c.index;
+      const inc = el('input', { type: 'checkbox', id: id + '-inc', checked: c.include, 'aria-label': `Bring in ${c.header}` });
+      const name = el('input', { type: 'text', id: id + '-name', value: c.label, maxLength: 80, 'aria-label': `Name for ${c.header}` });
+      const dir = el('select', { id: id + '-dir', 'aria-label': `${c.header}: flag when` },
+        ['', 'above', 'below', 'outside'].map(d => el('option', { value: d, selected: (c.dir || '') === d }, d || 'none')));
+      const thr = el('input', { type: 'number', step: 'any', id: id + '-val', value: c.threshold == null ? '' : String(c.threshold), 'aria-label': `${c.header}: flag value` });
+      inc.addEventListener('change', sync);
+      return { c, inc, name, dir, thr, tr: el('tr', null,
+        el('td', null, inc), el('td', null, name), el('td', { class: 'samples' }, c.samples.join(' · ')),
+        rules && el('td', null, dir), rules && el('td', null, thr)) };
+    });
+    function sync() { load.disabled = !rows.some(r => r.inc.checked); }
+    sync();
+    load.addEventListener('click', () => loadOther(rows, load, rules));
+
+    const kids = [el('p', null, `Store numbers taken from "${p.storeHeader}". ${p.matched} stores matched.`)];
+    if (p.unmatched > 0) kids.push(el('p', null, `${p.unmatched} rows did not match a store: ${p.unmatchedSamples.join(', ')}`));
+    if (p.note) kids.push(el('p', null, p.note));
+    kids.push(el('div', { class: 'other-wrap' }, el('table', { class: 'thr-table' },
+      el('thead', null, el('tr', null, ['Bring in', 'Name', 'Sample values', ...(rules ? ['Flag when', 'Value'] : [])].map(h => el('th', { scope: 'col' }, h)))),
+      el('tbody', null, rows.map(r => r.tr)))));
+    kids.push(el('div', { class: 'frs-field actions' }, load,
+      el('button', { type: 'button', class: 'btn btn-ghost', onclick: () => {
+        otherError('');
+        $('otherStep2').hidden = true;
+        $('otherStep1').hidden = false;
+        $('otherFile').focus();
+      } }, 'Back')));
+    $('otherStep2').replaceChildren(...kids);
+    $('otherStep1').hidden = true;
+    $('otherStep2').hidden = false;
+    const first = rows[0] ? rows[0].inc : load;
+    first.focus();
+  }
+
+  async function loadOther(rows, btn, rules) {
+    const p = other.preview;
+    const mapping = {
+      headerRow: p.headerRow, storeCol: p.storeCol,
+      columns: rows.filter(r => r.inc.checked).map(r => {
+        const t = r.thr.value.trim();
+        return { index: r.c.index, label: r.name.value, dir: rules && r.dir.value ? r.dir.value : null, threshold: rules && t !== '' ? Number(t) : null };
+      }),
+    };
+    const fd = new FormData();
+    fd.append('weekStart', other.ws);
+    fd.append('mapping', JSON.stringify(mapping));
+    fd.append('file', other.file);
+    otherError('');
+    btn.disabled = true;
+    let r;
+    try {
+      r = await api('/upload/other', { method: 'POST', body: fd });
+    } catch (e) {
+      otherError(e.message);
+      btn.disabled = false;
+      return;
+    }
+    const ws = other.ws;
+    closeOther();
+    const lines = [el('p', null, `${r.storeCount} stores, ${r.columns.length} columns added`)];
+    if (r.rulesSkipped.length) lines.push(el('p', null, 'Flag rules not set (one is already there, or only an admin can set them): ' + r.rulesSkipped.join(', ')));
+    $('uploadNote').replaceChildren(...lines);
+    await loadWeeks();
+    await selectWeek(ws);
+  }
+
   async function addColumn() {
     const label = $('colLabel').value;
     const ok = await write(() => send('POST', '/metrics', {
@@ -820,7 +976,12 @@
   $('pullBtn').addEventListener('click', pullFrs);
   $('colAdd').addEventListener('click', addColumn);
   $('remindBtn').addEventListener('click', remindCoaches);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel) closePanel(); });
+  $('otherBtn').addEventListener('click', openOther);
+  $('otherPreview').addEventListener('click', previewOther);
+  $('otherCancel').addEventListener('click', closeOther);
+  $('otherWeek').addEventListener('change', e => { $('upWeek').value = e.target.value; });
+  // Escape in the Other file dialog closes only the dialog.
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !$('otherDlg').open) closePanel(); });
 
   init();
 </script>

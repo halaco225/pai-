@@ -15,7 +15,10 @@ jest.mock('../routes/auth', () => ({
   ],
 }));
 jest.mock('../services/frs-db');
-jest.mock('../services/parsers/frs-parser', () => ({ parseFrsFile: jest.fn() }));
+jest.mock('../services/parsers/frs-parser', () => ({ ...jest.requireActual('../services/parsers/frs-parser'), parseFrsFile: jest.fn() }));
+// Only the file read is mocked: propose and apply run for real on the rows a test gives.
+jest.mock('../services/parsers/frs-other-parser', () => ({ ...jest.requireActual('../services/parsers/frs-other-parser'), readRows: jest.fn() }));
+jest.mock('../services/frs-other-ai', () => ({ suggest: jest.fn() }));
 jest.mock('../services/parsers/frs-extras-parser', () => ({
   parseSpeedFile: jest.fn(), parseRoutinesFile: jest.fn(),
   SPEED_KEYS: jest.requireActual('../services/parsers/frs-extras-parser').SPEED_KEYS,
@@ -254,6 +257,195 @@ describe('POST /upload', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ storeCount: 1, unknownHeaders: [] });
     expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'speed', weekStart: WEEK, loadedBy: 'regionx' }));
+  });
+});
+
+describe('other file', () => {
+  const { readRows } = require('../services/parsers/frs-other-parser');
+  const { suggest } = require('../services/frs-other-ai');
+  const admin = { ...regionX, admin: true };
+  const ROWS = [
+    ['Store #', 'Cheese Variance', 'Net Sales'],
+    ['000001', 1.5, 900],
+    ['000002', 2.5, 800],
+    ['Coach A Total', 2, 1700],
+  ];
+  const post = (path, fields) => {
+    let r = request(app).post('/api/frs/upload/other' + path);
+    for (const [k, v] of Object.entries(fields)) r = r.field(k, v);
+    return r.attach('file', Buffer.from('a sheet'), 'cheese.xlsx');
+  };
+  const preview = (fields = {}) => post('/preview', { weekStart: WEEK, ...fields });
+  const confirm = (mapping, fields = {}) =>
+    post('', { weekStart: WEEK, mapping: typeof mapping === 'string' ? mapping : JSON.stringify(mapping), ...fields });
+  const cheese = (over = {}) => ({ headerRow: 0, storeCol: 0, columns: [{ index: 1, label: 'Cheese', dir: null, threshold: null, ...over }] });
+  const nothingWritten = () => {
+    for (const f of ['ensureMetric', 'upsertValues', 'saveWeekLoad', 'updateThreshold', 'insertFlag']) expect(db[f]).not.toHaveBeenCalled();
+  };
+  beforeEach(() => readRows.mockReturnValue(ROWS));
+
+  describe('preview', () => {
+    test('an area coach -> 403 and nothing read', async () => {
+      const res = await preview();
+      expect(res.status).toBe(403);
+      expect(readRows).not.toHaveBeenCalled();
+    });
+
+    test('lines the rows up by store, writes nothing, and removes the temp file', async () => {
+      mockUser = regionX;
+      const res = await preview();
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        fileName: 'cheese.xlsx', storeHeader: 'Store #', headerRow: 0, storeCol: 0,
+        matched: 2, unmatched: 1, unmatchedSamples: ['Coach A Total'], note: null,
+        columns: [
+          { index: 1, header: 'Cheese Variance', label: 'Cheese Variance', include: true, dir: null, threshold: null, samples: ['1.5', '2.5', '2'] },
+          { index: 2, header: 'Net Sales', label: 'Net Sales', include: true, dir: null, threshold: null, samples: ['900', '800', '1700'] },
+        ],
+      });
+      nothingWritten();
+      expect(fs.existsSync(readRows.mock.calls[0][0])).toBe(false);
+    });
+
+    test('no instructions: suggest is never called', async () => {
+      mockUser = regionX;
+      await preview({ instructions: '   ' });
+      expect(suggest).not.toHaveBeenCalled();
+    });
+
+    test('instructions: the choices are merged into the columns', async () => {
+      mockUser = regionX;
+      suggest.mockResolvedValue({ columns: [{ index: 1, label: 'Cheese', include: true, dir: 'above', threshold: 2 }, { index: 2, label: 'Net Sales', include: false, dir: null, threshold: null }], note: 'Kept cheese.' });
+      const res = await preview({ instructions: 'only cheese, flag over 2' });
+      expect(suggest).toHaveBeenCalledWith({
+        headers: [{ index: 1, header: 'Cheese Variance' }, { index: 2, header: 'Net Sales' }],
+        sampleRows: ROWS.slice(1),
+        instructions: 'only cheese, flag over 2',
+      });
+      expect(res.body.note).toBe('Kept cheese.');
+      expect(res.body.columns.map(c => [c.label, c.include, c.dir, c.threshold])).toEqual([['Cheese', true, 'above', 2], ['Net Sales', false, null, null]]);
+      nothingWritten();
+    });
+
+    test('instructions that cannot be read: the plain proposal with a note', async () => {
+      mockUser = regionX;
+      suggest.mockRejectedValue(new Error('Could not read the instructions'));
+      const res = await preview({ instructions: 'only cheese' });
+      expect(res.status).toBe(200);
+      expect(res.body.note).toBe('Could not read the instructions; showing every column.');
+      expect(res.body.columns.every(c => c.include && c.label === c.header)).toBe(true);
+    });
+
+    test('instructions over 1000 characters -> 400', async () => {
+      mockUser = regionX;
+      const res = await preview({ instructions: 'x'.repeat(1001) });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Instructions are too long');
+      expect(suggest).not.toHaveBeenCalled();
+    });
+
+    test('a file with no store numbers -> 400 with the reason', async () => {
+      mockUser = regionX;
+      readRows.mockReturnValue([['A', 'B'], ['x', 1]]);
+      const res = await preview();
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('No store numbers found in that file');
+    });
+
+    test('a bad week -> 400', async () => {
+      mockUser = regionX;
+      expect((await preview({ weekStart: '2026-12-16' })).body.error).toBe('Not the start of a fiscal week');
+    });
+  });
+
+  describe('confirm', () => {
+    test('an area coach -> 403', async () => {
+      expect((await confirm(cheese())).status).toBe(403);
+      nothingWritten();
+    });
+
+    test.each([
+      ['not json', 'nope', 'Bad mapping'],
+      ['null', 'null', 'Bad mapping'],
+      ['an array', '[]', 'Bad mapping'],
+      ['no columns', { headerRow: 0, storeCol: 0, columns: [] }, 'Pick at least one column'],
+      ['41 columns', { headerRow: 0, storeCol: 0, columns: Array.from({ length: 41 }, (_, i) => ({ index: 1, label: 'C' + i })) }, 'Too many columns'],
+      ['the store column', { headerRow: 0, storeCol: 0, columns: [{ index: 0, label: 'A' }] }, 'Bad column choice'],
+      ['a header row past the sheet', { headerRow: 50, storeCol: 0, columns: [{ index: 1, label: 'A' }] }, 'Bad column choice'],
+    ])('%s -> 400 and nothing written', async (_, mapping, error) => {
+      mockUser = regionX;
+      const res = await confirm(mapping);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe(error);
+      nothingWritten();
+    });
+
+    test('no store in the file is assigned -> 400 No stores matched', async () => {
+      mockUser = regionX;
+      readRows.mockReturnValue([['Store #', 'Cheese'], ['999999', 1]]);
+      const res = await confirm(cheese());
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('No stores matched');
+      nothingWritten();
+    });
+
+    test('loads each column scoped to the week\'s period, then the values as an "other" load', async () => {
+      mockUser = regionX;
+      const res = await confirm(cheese());
+      expect(res.status).toBe(200);
+      expect(db.ensureMetric).toHaveBeenCalledWith('x_extra_cheese', 'Cheese', 'extra', { year: 2026, period: 13 });
+      expect(db.upsertValues.mock.calls[0][1].map(v => [v.storeId, v.metricKey, v.num, v.source])).toEqual([['000001', 'x_extra_cheese', 1.5, 'other'], ['000002', 'x_extra_cheese', 2.5, 'other']]);
+      expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'other', weekStart: WEEK, fileName: 'cheese.xlsx', loadedBy: 'regionx' }));
+      expect(db.ensureMetric.mock.invocationCallOrder[0]).toBeLessThan(db.upsertValues.mock.invocationCallOrder[0]);
+      expect(res.body).toMatchObject({ storeCount: 2, columns: [{ key: 'x_extra_cheese', label: 'Cheese' }], rulesSkipped: [], unassigned: [] });
+      expect(fs.existsSync(readRows.mock.calls[0][0])).toBe(false);
+    });
+
+    test('a key sent in the mapping is ignored', async () => {
+      mockUser = regionX;
+      await confirm(cheese({ key: 'net_sales' }));
+      expect(db.ensureMetric.mock.calls[0][0]).toBe('x_extra_cheese');
+      expect(db.upsertValues.mock.calls[0][1].every(v => v.metricKey === 'x_extra_cheese')).toBe(true);
+    });
+
+    test('an admin\'s rule on a new column is set before the load', async () => {
+      mockUser = admin;
+      db.getMetric.mockResolvedValue(null);
+      const res = await confirm(cheese({ dir: 'above', threshold: 2 }));
+      expect(db.updateThreshold).toHaveBeenCalledWith('x_extra_cheese', { dir: 'above', threshold: 2, active: true });
+      expect(db.updateThreshold.mock.invocationCallOrder[0]).toBeLessThan(db.upsertValues.mock.invocationCallOrder[0]);
+      expect(res.body.rulesSkipped).toEqual([]);
+    });
+
+    test('an existing column with no rule takes the admin\'s rule', async () => {
+      mockUser = admin;
+      db.getMetric.mockResolvedValue({ metricKey: 'x_extra_cheese', dir: null, threshold: null, active: true });
+      await confirm(cheese({ dir: 'below', threshold: -1 }));
+      expect(db.updateThreshold).toHaveBeenCalledWith('x_extra_cheese', { dir: 'below', threshold: -1, active: true });
+    });
+
+    test('an existing rule is never overwritten, and is listed', async () => {
+      mockUser = admin;
+      db.getMetric.mockResolvedValue({ metricKey: 'x_extra_cheese', dir: 'below', threshold: 1, active: true });
+      const res = await confirm(cheese({ dir: 'above', threshold: 2 }));
+      expect(db.updateThreshold).not.toHaveBeenCalled();
+      expect(res.body.rulesSkipped).toEqual(['Cheese']);
+    });
+
+    test('a reviewer who cannot edit thresholds sets no rule, and it is listed', async () => {
+      mockUser = regionX;
+      const res = await confirm(cheese({ dir: 'above', threshold: 2 }));
+      expect(db.updateThreshold).not.toHaveBeenCalled();
+      expect(res.body.rulesSkipped).toEqual(['Cheese']);
+    });
+
+    test('a rule that is not a rule (bad dir or no number) is no rule', async () => {
+      mockUser = admin;
+      const res = await confirm(cheese({ dir: 'sideways', threshold: 2 }));
+      await confirm(cheese({ dir: 'above', threshold: 'lots' }));
+      expect(db.updateThreshold).not.toHaveBeenCalled();
+      expect(res.body.rulesSkipped).toEqual([]);
+    });
   });
 });
 

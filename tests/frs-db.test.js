@@ -64,6 +64,23 @@ test('ensureMetric cuts the key to 60 and the label to 80, the column widths', a
   expect([key.length, label.length, block]).toEqual([60, 80, 'top']);
 });
 
+test('ensureMetric with a period scope writes fiscal_year and period', async () => {
+  await frs.ensureMetric('x_extra_cheese', 'Cheese', 'extra', { year: 2026, period: 13 });
+  const [sql, args] = q.mock.calls[0];
+  expect(sql).toMatch(/INSERT INTO frs_metrics \(metric_key, label, block, sort, fiscal_year, period\)/);
+  expect(sql).toContain('ON CONFLICT (metric_key) DO NOTHING');
+  expect(args).toEqual(['x_extra_cheese', 'Cheese', 'extra', 2026, 13]);
+});
+
+test('ensureMetric without a scope runs the same SQL as before', async () => {
+  await frs.ensureMetric('x_top_a', 'A', 'top');
+  expect(q.mock.calls[0]).toEqual([
+    `INSERT INTO frs_metrics (metric_key, label, block, sort)
+     VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics)) ON CONFLICT (metric_key) DO NOTHING`,
+    ['x_top_a', 'A', 'top'],
+  ]);
+});
+
 test('insertFlag SQL carries the ON CONFLICT clause', async () => {
   q.mockResolvedValueOnce({ rows: [{ id: 'f1' }] }).mockResolvedValueOnce({ rows: [] });
   await frs.insertFlag({ weekStart: '2026-12-15', storeId: '000001', metricKey: 'x', origin: 'auto', status: 'waiting', by: 'u' });

@@ -35,6 +35,16 @@ test('an FRS load after a speed load leaves only the speed file\'s two columns a
   expect(db.upsertValues.mock.calls[0][1].map(v => v.metricKey)).toEqual(keys.slice(2));
 });
 
+test('an "other" load after one already that week adds its own load record and writes only its own cells', async () => {
+  db.getWeeks.mockResolvedValue([{ weekStart: WEEK, loads: [{ kind: 'other' }, { kind: 'speed' }] }]);
+  const values = [{ ...sv('000001', 'x_extra_cheese', 2), source: 'other' }];
+  const r = await loadParsed({ weekStart: WEEK, kind: 'other', parsed: { values, storeCount: 1 }, fileName: 'b.xlsx', loadedBy: 'regionx' });
+  expect(db.upsertValues).toHaveBeenCalledWith(WEEK, values);
+  expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'other', fileName: 'b.xlsx' }));
+  expect(db.ensureMetric).not.toHaveBeenCalled();
+  expect(r).toEqual({ storeCount: 1, flagged: 1, removed: 0, unknownHeaders: [], unassigned: [] });
+});
+
 describe('a reload that removes flags with follow-ups', () => {
   const rcDb = require('../services/rc-db');
   const F1 = '11111111-1111-4111-8111-111111111111', F2 = '22222222-2222-4222-8222-222222222222', F3 = '33333333-3333-4333-8333-333333333333';
