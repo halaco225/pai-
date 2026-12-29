@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>P.AI — FRS Review</title>
+<link rel="stylesheet" href="/css/styles.css" />
+<style>
+  /* A wide sheet must scroll inside its box, not stretch the page. */
+  .main-content, .page-body, #view { min-width: 0; }
+  @media (max-width: 700px) { .page-body { padding: 16px; } }
+  .frs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 8px; }
+  .week-nav { display: flex; align-items: center; gap: 8px; }
+  .week-label { font-size: 16px; font-weight: 800; color: var(--text-primary); }
+  .week-range { font-size: 12px; color: var(--text-secondary); }
+  .view-toggle { display: flex; gap: 6px; }
+  .view-toggle .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--text-primary); background: var(--surface-3); }
+  .load-notes { list-style: none; margin: 0 0 16px; padding: 0; font-size: 12px; color: var(--text-secondary); }
+  .load-notes li { margin: 2px 0; }
+  #err { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); font-size: 13px; }
+  .frs-tools { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; margin-bottom: 12px; }
+  .frs-tools label, .frs-field label { display: block; font-size: 11px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
+  .frs-tools input, .frs-field input, .frs-field select, .frs-field textarea, .thr-table input, .thr-table select {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary);
+    font: inherit; font-size: 13px; padding: 6px 8px; max-width: 100%;
+  }
+  .frs-field { margin-top: 10px; }
+  .frs-field textarea { width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; }
+  #uploadNote { font-size: 12px; color: var(--text-secondary); margin-bottom: 12px; }
+  #uploadNote p { margin: 2px 0; }
+
+  .sheet-block { margin-bottom: 24px; }
+  .sheet-block h2 { font-size: 12px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 6px; }
+  .sheet-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; max-height: 75vh; }
+  table.sheet { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+  table.sheet th, table.sheet td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0; white-space: nowrap; text-align: right; color: var(--text-primary); }
+  table.sheet thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-3); padding: 6px 8px; font-weight: 700; text-align: center; white-space: normal; min-width: 64px; max-width: 110px; }
+  table.sheet th.row-head { position: sticky; left: 0; z-index: 1; background: var(--surface); text-align: left; padding: 4px 8px; font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  table.sheet thead th.row-head { z-index: 3; background: var(--surface-3); }
+  table.sheet tr.total th, table.sheet tr.total td { font-weight: 800; background: var(--surface-2); }
+  table.sheet tr.total th.row-head { background: var(--surface-2); }
+  table.sheet td.plain { padding: 4px 8px; }
+  button.cell { display: block; width: 100%; min-width: 56px; min-height: 26px; padding: 4px 8px; border: 0; background: transparent; color: inherit; font: inherit; text-align: right; cursor: pointer; }
+  button.cell:hover { background: var(--surface-3); }
+  button.cell.st-waiting, .status-tag.st-waiting { background: #FFF59D; color: #1a1a1a; }
+  button.cell.st-answered, .status-tag.st-answered { background: #C8E6C9; color: #1a1a1a; }
+  button.cell.st-closed, .status-tag.st-closed { background: #E0E0E0; color: #1a1a1a; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.cell:focus-visible { outline-offset: -2px; }
+
+  #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 400px; max-width: 100%; z-index: 50; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border); padding: 20px; box-sizing: border-box; box-shadow: -8px 0 24px rgba(0,0,0,0.4); }
+  @media (max-width: 700px) { #panel { width: 100%; border-left: 0; } }
+  .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .panel-head h2 { font-size: 16px; margin: 0; color: var(--text-primary); }
+  .panel-meta { font-size: 13px; color: var(--text-secondary); margin: 6px 0 12px; }
+  .status-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; background: var(--surface-3); color: var(--text-primary); }
+  .panel-section { margin-top: 18px; }
+  .panel-section h3 { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 8px; }
+  .comment { border-left: 2px solid var(--border-light); padding: 4px 10px; margin-bottom: 8px; font-size: 13px; color: var(--text-primary); white-space: pre-wrap; }
+  .comment .who { font-size: 11px; color: var(--text-secondary); white-space: normal; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hist-row { border-top: 1px solid var(--border); padding: 8px 0; font-size: 13px; color: var(--text-primary); }
+  .hist-row .comment { margin: 6px 0 0; }
+
+  .open-week h2 { font-size: 13px; font-weight: 700; color: var(--text-secondary); margin: 18px 0 8px; }
+  .open-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+  .open-card .what { font-size: 14px; font-weight: 700; color: var(--text-primary); }
+  .open-card .val { font-size: 13px; color: var(--text-secondary); }
+  .empty { color: var(--text-secondary); font-size: 14px; padding: 20px 0; }
+
+  details.frs-admin { margin-top: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+  details.frs-admin summary { cursor: pointer; font-weight: 700; color: var(--text-primary); }
+  .thr-table { border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+  .thr-table th, .thr-table td { padding: 4px 6px; text-align: left; color: var(--text-primary); border-bottom: 1px solid var(--border); }
+  .thr-table input[type="number"] { width: 90px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-text">P<span>.AI</span></div>
+      <div class="logo-sub">Ayvaz Pizza LLC</div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Navigation</div>
+      <a href="/dashboard" class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Dashboard
+      </a>
+      <div class="nav-section-label">Modules</div>
+      <a href="/frs" class="nav-item active">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+        FRS Review
+      </a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar" id="userInitial">?</div>
+        <div class="user-info">
+          <div class="user-name" id="userName">Loading...</div>
+          <div class="user-role" id="userRole"></div>
+        </div>
+        <button class="btn-logout" onclick="logout()" aria-label="Sign out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content">
+    <div class="page-header">
+      <h1>FRS Review</h1>
+      <p>Every number from the weekly FRS. Coloured cells are flagged: yellow is waiting for a comment, green is answered, grey is closed.</p>
+    </div>
+
+    <div class="page-body">
+      <p id="err" role="alert" hidden></p>
+
+      <div class="frs-bar">
+        <div class="week-nav">
+          <button class="btn btn-ghost" id="prevWeek" type="button" aria-label="Previous week">&larr;</button>
+          <div>
+            <div class="week-label" id="weekLabel"></div>
+            <div class="week-range" id="weekRange"></div>
+          </div>
+          <button class="btn btn-ghost" id="nextWeek" type="button" aria-label="Next week">&rarr;</button>
+        </div>
+        <div class="view-toggle" role="group" aria-label="View">
+          <button class="btn btn-ghost" id="viewSheet" type="button" aria-pressed="true">Sheet</button>
+          <button class="btn btn-ghost" id="viewOpen" type="button" aria-pressed="false">Open items</button>
+        </div>
+      </div>
+      <ul class="load-notes" id="loadNotes"></ul>
+
+      <div class="frs-tools" id="uploadTools" hidden>
+        <div>
+          <label for="upWeek">Week starting</label>
+          <input type="date" id="upWeek" />
+        </div>
+        <div>
+          <label for="upFrs">FRS report</label>
+          <input type="file" id="upFrs" data-kind="frs" accept=".xlsx,.xls,.csv" />
+        </div>
+        <div>
+          <label for="upSpeed">Speed report</label>
+          <input type="file" id="upSpeed" data-kind="speed" accept=".xlsx,.xls,.csv" />
+        </div>
+        <div>
+          <label for="upHutbot">Hut Bot routines summary</label>
+          <input type="file" id="upHutbot" data-kind="hutbot" accept=".xlsx,.xls,.csv" />
+        </div>
+      </div>
+      <div id="uploadNote" aria-live="polite"></div>
+
+      <div id="view"></div>
+
+      <details class="frs-admin" id="thrBox" hidden>
+        <summary>Thresholds</summary>
+        <div id="thrBody"></div>
+      </details>
+      <details class="frs-admin" id="colBox" hidden>
+        <summary>Add column</summary>
+        <div id="colBody">
+          <p class="week-range" id="colFor"></p>
+          <div class="frs-field">
+            <label for="colLabel">Column name</label>
+            <input type="text" id="colLabel" maxlength="80" />
+          </div>
+          <div class="frs-field">
+            <label for="colType">Type</label>
+            <select id="colType">
+              <option value="text">Text</option>
+              <option value="number">Number</option>
+              <option value="yesno">Yes / No</option>
+            </select>
+          </div>
+          <div class="frs-field"><button class="btn btn-primary" id="colAdd" type="button">Add column</button></div>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<aside id="panel" role="dialog" aria-labelledby="panelTitle" hidden></aside>
+
+<script>
+  const STATUS_TEXT = { waiting: 'waiting for a comment', answered: 'answered', closed: 'closed', cleared: 'flag cleared' };
+  const DIRS = ['below', 'above', 'outside'];
+
+  let weeks = [];        // GET /weeks, newest first
+  let weekStart = null;  // selected week
+  let data = null;       // GET /week/:weekStart
+  let openItems = [];    // GET /open
+  let view = 'sheet';
+  let panel = null;      // { storeId, metricKey, history }
+
+  const $ = id => document.getElementById(id);
+
+  // Build a node. Strings become text nodes, so server text never reaches innerHTML.
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k in n && k !== 'list') n[k] = v;
+      else n.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
+    return n;
+  }
+
+  async function api(path, opts) {
+    const res = await fetch('/api/frs' + path, opts);
+    if (res.status === 401) { window.location.href = '/'; throw new Error('Signed out'); }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+    return body;
+  }
+  const send = (method, path, body) =>
+    api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  function showError(msg) { $('err').textContent = msg; $('err').hidden = !msg; }
+
+  const fmtNum = n => String(Math.round(n * 100) / 100);
+  const fmtCell = c => (!c ? '' : c.num != null ? fmtNum(c.num) : c.text != null ? c.text : '');
+  const weekName = (period, week) => `P${period} W${week}`;
+  const spaced = label => (label ? label.replace(/W(\d+)$/, ' W$1') : '');
+  const fmtDate = s => new Date(s).toLocaleString();
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // Most recent day with this weekday (0 = Sunday), from local date parts.
+  function lastDay(dow) {
+    const d = new Date();
+    d.setDate(d.getDate() - ((d.getDay() - dow + 7) % 7));
+    return ymd(d);
+  }
+
+  const metricOf = key => (data ? data.metrics.find(m => m.metricKey === key) : null);
+  const rowOf = storeId => (data ? data.rows.find(r => r.rowType === 'store' && r.storeId === storeId) : null);
+  const flagOf = (storeId, key) => (data ? data.flags.find(f => f.storeId === storeId && f.metricKey === key) : null);
+  const colourOf = f => (f && f.status !== 'cleared' ? 'st-' + f.status : '');
+
+  // ── Loading ───────────────────────────────────────────────────────────────
+  async function init() {
+    const res = await fetch('/api/auth/me');
+    const me = await res.json().catch(() => ({}));
+    if (!res.ok || !me.authenticated) { window.location.href = '/'; return; }
+    $('userName').textContent = me.user.name;
+    $('userRole').textContent = String(me.user.role || '').toUpperCase();
+    $('userInitial').textContent = String(me.user.name || '?').charAt(0).toUpperCase();
+    await loadWeeks();
+    if (weeks.length) await selectWeek(weeks[0].weekStart);
+    else await findCurrentWeek();
+  }
+
+  async function loadWeeks() {
+    try { weeks = (await api('/weeks')).weeks; } catch (e) { showError(e.message); }
+  }
+
+  // No week loaded yet: the server knows the fiscal calendar, so offer it this
+  // week's Tuesday, then Thursday (some fiscal years start on a Thursday).
+  async function findCurrentWeek() {
+    let lastErr = null;
+    for (const d of [lastDay(2), lastDay(4)]) {
+      try { weekStart = d; data = await api('/week/' + d); lastErr = null; break; } catch (e) { lastErr = e; data = null; }
+    }
+    if (lastErr) showError(lastErr.message);
+    $('upWeek').value = weekStart;
+    await refreshOpen();
+    render();
+  }
+
+  async function selectWeek(ws) {
+    weekStart = ws;
+    $('upWeek').value = ws;
+    await refresh();
+  }
+
+  async function refreshOpen() {
+    try { openItems = (await api('/open')).items; } catch (e) { showError(e.message); }
+  }
+
+  // Re-read everything the last write could have changed, then redraw.
+  async function refresh() {
+    try {
+      const [d, o] = await Promise.all([api('/week/' + weekStart), api('/open')]);
+      data = d; openItems = o.items;
+    } catch (e) { showError(e.message); }
+    if (panel && !rowOf(panel.storeId)) panel = null;
+    if (panel) await loadHistory();
+    render();
+  }
+
+  async function loadHistory() {
+    try {
+      const q = `?storeId=${encodeURIComponent(panel.storeId)}&metricKey=${encodeURIComponent(panel.metricKey)}`;
+      panel.history = (await api('/cell' + q)).history;
+    } catch (e) { panel.history = []; showError(e.message); }
+  }
+
+  // A write, then a fresh read so the sheet, counts and panel match the server.
+  async function write(fn) {
+    showError('');
+    try { await fn(); } catch (e) { showError(e.message); return false; }
+    await refresh();
+    // The redraw replaced the button that had focus; keep the keyboard in the panel.
+    if (panel && document.activeElement === document.body && $('panelTitle')) $('panelTitle').focus();
+    return true;
+  }
+
+  // ── Rendering ─────────────────────────────────────────────────────────────
+  function render() {
+    // Keep typed but unsaved comments across a redraw.
+    const drafts = {};
+    document.querySelectorAll('textarea[data-draft]').forEach(t => { if (t.value) drafts[t.dataset.draft] = t.value; });
+    const wrapScroll = [...document.querySelectorAll('.sheet-wrap')].map(w => [w.scrollLeft, w.scrollTop]);
+
+    renderBar();
+    const can = (data && data.can) || {};
+    $('uploadTools').hidden = !can.upload;
+    $('thrBox').hidden = !can.thresholds || !data;
+    $('colBox').hidden = !can.upload || !data;
+    if (can.thresholds && data) renderThresholds();
+    if (can.upload && data) $('colFor').textContent = `For every week of P${data.week.period} ${data.week.year}.`;
+
+    const v = $('view');
+    v.replaceChildren(view === 'open' ? renderOpen() : renderSheet());
+    renderPanel();
+
+    document.querySelectorAll('textarea[data-draft]').forEach(t => { if (drafts[t.dataset.draft]) t.value = drafts[t.dataset.draft]; });
+    document.querySelectorAll('.sheet-wrap').forEach((w, i) => { if (wrapScroll[i]) [w.scrollLeft, w.scrollTop] = wrapScroll[i]; });
+  }
+
+  function renderBar() {
+    const i = weeks.findIndex(w => w.weekStart === weekStart);
+    $('prevWeek').disabled = i < 0 || i >= weeks.length - 1;
+    $('nextWeek').disabled = i <= 0;
+    const w = data && data.week;
+    $('weekLabel').textContent = w ? weekName(w.period, w.week) : '';
+    $('weekRange').textContent = w ? `${w.weekStart} to ${w.weekEnd}` : '';
+    $('viewSheet').setAttribute('aria-pressed', String(view === 'sheet'));
+    $('viewOpen').setAttribute('aria-pressed', String(view === 'open'));
+    $('viewOpen').textContent = `Open items (${openItems.length})`;
+    const loads = i >= 0 ? weeks[i].loads : [];
+    $('loadNotes').replaceChildren(...loads.map(l =>
+      el('li', null, `${l.kind}: ${l.fileName || 'no file name'}, by ${l.loadedBy}, ${fmtDate(l.loadedAt)}`)));
+  }
+
+  // Columns per block: the server's metric order, then any key in the data the
+  // catalogue lacks. Unknown headers (x_ keys) show only when they hold a value;
+  // standard and period columns always show.
+  function columns() {
+    const present = new Set();
+    for (const r of data.rows) for (const k of Object.keys(r.cells)) present.add(k);
+    const known = new Set(data.metrics.map(m => m.metricKey));
+    const shows = m => !m.metricKey.startsWith('x_') || present.has(m.metricKey);
+    const col = m => ({ key: m.metricKey, label: m.label, metric: m });
+    const strays = [...present].filter(k => !known.has(k)).map(k => ({ key: k, label: k, metric: null }));
+    const of = b => data.metrics.filter(m => m.block === b && shows(m)).map(col);
+    return {
+      top: [...of('top'), ...strays.filter(c => c.key.startsWith('x_top_')), ...of('extra'),
+            ...strays.filter(c => !c.key.startsWith('x_top_') && !c.key.startsWith('x_bottom_'))],
+      bottom: [...of('bottom'), ...strays.filter(c => c.key.startsWith('x_bottom_'))],
+    };
+  }
+
+  function renderSheet() {
+    if (!weeks.length) return el('p', { class: 'empty' }, 'No week has been loaded yet.');
+    if (!data) return el('p', { class: 'empty' }, 'This week could not be read.');
+    if (!data.rows.length) return el('p', { class: 'empty' }, 'There are no numbers for your stores this week.');
+    const cols = columns();
+    const wrap = el('div', { onclick: e => {
+      const b = e.target.closest('button.cell');
+      if (b) openPanel(b.dataset.store, b.dataset.key);
+    } });
+    wrap.append(sheetTable('Top block', cols.top), sheetTable('Bottom block', cols.bottom));
+    return wrap;
+  }
+
+  function sheetTable(title, cols) {
+    const rows = data.rows.filter(r => r.rowType === 'store' || cols.some(c => r.cells[c.key]));
+    const head = el('tr', null, el('th', { class: 'row-head', scope: 'col' }, 'Store'),
+      cols.map(c => el('th', { scope: 'col' }, c.label)));
+    const body = rows.map(r => {
+      if (r.rowType !== 'store') {
+        return el('tr', { class: 'total' }, el('th', { class: 'row-head', scope: 'row' }, r.label),
+          cols.map(c => el('td', { class: 'plain' }, fmtCell(r.cells[c.key]))));
+      }
+      return el('tr', null, el('th', { class: 'row-head', scope: 'row', title: r.label }, r.label),
+        cols.map(c => {
+          const shown = fmtCell(r.cells[c.key]);
+          const f = flagOf(r.storeId, c.key);
+          const said = `${c.label} ${shown || 'blank'}${f ? ' — ' + STATUS_TEXT[f.status] : ''}`;
+          return el('td', null, el('button', {
+            type: 'button', class: ('cell ' + colourOf(f)).trim(), title: said, 'aria-label': `${r.label}, ${said}`,
+            'data-store': r.storeId, 'data-key': c.key,
+          }, shown));
+        }));
+    });
+    return el('section', { class: 'sheet-block' }, el('h2', null, title),
+      el('div', { class: 'sheet-wrap' }, el('table', { class: 'sheet' }, el('thead', null, head), el('tbody', null, body))));
+  }
+
+  function renderOpen() {
+    if (!openItems.length) return el('p', { class: 'empty' }, 'Nothing is waiting on you.');
+    const out = el('div');
+    let group = null, last = null;
+    for (const it of openItems) {
+      if (it.weekStart !== last) {
+        last = it.weekStart;
+        group = el('section', { class: 'open-week' }, el('h2', null, `${spaced(it.weekLabel) || it.weekStart} (week of ${it.weekStart})`));
+        out.append(group);
+      }
+      const id = `open-${it.flag.id}`;
+      const box = el('textarea', { id, 'data-draft': id, maxLength: 4000 });
+      const value = it.num != null ? fmtNum(it.num) : it.flag.text != null ? it.flag.text : 'blank';
+      group.append(el('div', { class: 'open-card' },
+        el('div', { class: 'what' }, [it.storeId, it.storeName].filter(Boolean).join(' ') + ' · ' + it.label),
+        el('div', { class: 'val' }, 'Value: ' + value),
+        el('div', { class: 'frs-field' }, el('label', { for: id }, 'Your comment'), box),
+        el('div', { class: 'frs-field' }, el('button', { type: 'button', class: 'btn btn-primary', onclick: () =>
+          write(() => send('POST', '/comment', { weekStart: it.weekStart, storeId: it.storeId, metricKey: it.metricKey, body: box.value }))
+            .then(ok => { if (ok) box.value = ''; }),
+        }, 'Save'))));
+    }
+    return out;
+  }
+
+  // ── Cell panel ────────────────────────────────────────────────────────────
+  async function openPanel(storeId, metricKey) {
+    panel = { storeId, metricKey, history: null };
+    await loadHistory();
+    renderPanel();
+    const h = $('panelTitle');
+    if (h) h.focus();
+  }
+
+  function closePanel() {
+    if (!panel) return;
+    const { storeId, metricKey } = panel;
+    panel = null;
+    renderPanel();
+    // The sheet may have been redrawn since the panel opened: find the cell again.
+    const b = document.querySelector(`button.cell[data-store="${CSS.escape(storeId)}"][data-key="${CSS.escape(metricKey)}"]`);
+    if (b) b.focus();
+  }
+
+  function renderPanel() {
+    const p = $('panel');
+    if (!panel || !data) { p.hidden = true; p.replaceChildren(); return; }
+    const row = rowOf(panel.storeId);
+    if (!row) { p.hidden = true; p.replaceChildren(); return; }
+    const key = panel.metricKey;
+    const m = metricOf(key);
+    const label = m ? m.label : key;
+    const cell = row.cells[key];
+    const shown = fmtCell(cell);
+    const f = flagOf(panel.storeId, key);
+    const status = f ? f.status : null;
+    // Win Score is read from SMG, not the FRS, so there is no FRS cell to flag or comment on.
+    const isFrsCell = !!cell && key !== 'win_score';
+    const hasValue = !!cell && (cell.num != null || cell.text != null);
+    const history = panel.history || [];
+    const thisWeek = history.find(h => h.weekStart === weekStart);
+
+    const kids = [
+      el('div', { class: 'panel-head' },
+        el('h2', { id: 'panelTitle', tabIndex: -1 }, row.label),
+        el('button', { type: 'button', class: 'btn btn-ghost', onclick: closePanel }, 'Close panel')),
+      el('div', { class: 'panel-meta' }, `${label}: ${shown || 'blank'} `,
+        el('span', { class: ('status-tag ' + colourOf(f)).trim() }, status ? STATUS_TEXT[status] : 'not flagged')),
+    ];
+
+    // Period columns are filled in by hand.
+    if (m && m.inputType) {
+      const id = 'valueInput';
+      const current = cell ? (cell.num != null ? String(cell.num) : cell.text || '') : '';
+      const input = m.inputType === 'yesno'
+        ? el('select', { id }, ['', 'Yes', 'No'].map(o => el('option', { value: o, selected: o === current }, o || '—')))
+        : el('input', { id, type: m.inputType === 'number' ? 'number' : 'text', step: 'any', value: current, maxLength: 200 });
+      kids.push(el('div', { class: 'panel-section' },
+        el('div', { class: 'frs-field' }, el('label', { for: id }, label), input),
+        el('div', { class: 'frs-field' }, el('button', { type: 'button', class: 'btn btn-primary', onclick: () =>
+          write(() => send('PUT', '/value', { weekStart, storeId: panel.storeId, metricKey: key, value: input.value })),
+        }, 'Save value'))));
+    }
+
+    kids.push(el('div', { class: 'panel-section' }, el('h3', null, 'Comments'),
+      thisWeek && thisWeek.comments.length ? thisWeek.comments.map(commentNode) : el('p', { class: 'week-range' }, 'No comments yet.')));
+
+    // nextStatus refuses a comment on a cleared flag.
+    if (isFrsCell && hasValue && status !== 'cleared') {
+      const id = `cmt-${panel.storeId}-${key}`;
+      const box = el('textarea', { id, 'data-draft': id, maxLength: 4000 });
+      kids.push(el('div', { class: 'panel-section' },
+        el('div', { class: 'frs-field' }, el('label', { for: id }, 'Add a comment'), box),
+        el('div', { class: 'frs-field' }, el('button', { type: 'button', class: 'btn btn-primary', onclick: () =>
+          write(() => send('POST', '/comment', { weekStart, storeId: panel.storeId, metricKey: key, body: box.value }))
+            .then(ok => { if (ok) box.value = ''; }),
+        }, 'Save comment'))));
+    }
+
+    // Only the moves nextStatus allows from this status.
+    if (data.can.review && isFrsCell) {
+      const act = (text, fn) => el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => write(fn) }, text);
+      const move = a => () => send('POST', `/flag/${encodeURIComponent(f.id)}/${a}`, {});
+      const btns = !f ? [act('Flag this', () => send('POST', '/flag', { weekStart, storeId: panel.storeId, metricKey: key }))]
+        : status === 'waiting' ? [act('Clear flag', move('clear')), act('Close', move('close'))]
+        : status === 'answered' ? [act('Close', move('close'))]
+        : status === 'closed' || status === 'cleared' ? [act('Reopen', move('reopen'))]
+        : [];
+      if (btns.length) kids.push(el('div', { class: 'panel-section' }, el('h3', null, 'Review'), el('div', { class: 'actions' }, btns)));
+    }
+
+    kids.push(el('div', { class: 'panel-section' }, el('h3', null, 'History'),
+      panel.history === null ? el('p', { class: 'week-range' }, 'Loading…')
+        : !history.length ? el('p', { class: 'week-range' }, 'No earlier weeks.')
+        : history.map(h => el('div', { class: 'hist-row' },
+            el('div', null, `${weekName(h.period, h.week)} · ${fmtCell(h) || 'blank'} · `,
+              el('span', { class: ('status-tag ' + colourOf(h.flag)).trim() }, h.flag ? STATUS_TEXT[h.flag.status] : 'not flagged')),
+            h.comments.map(commentNode)))));
+
+    p.replaceChildren(...kids);
+    p.hidden = false;
+  }
+
+  function commentNode(c) {
+    return el('div', { class: 'comment' },
+      el('div', { class: 'who' }, `${c.authorName}, ${new Date(c.writtenAt).toLocaleDateString()}`), c.body);
+  }
+
+  // ── Thresholds ────────────────────────────────────────────────────────────
+  function renderThresholds() {
+    const rows = data.metrics.filter(m => !m.inputType).map(m => {
+      const id = 'thr-' + m.metricKey;
+      const dir = el('select', { id: id + '-dir', 'aria-label': m.label + ' direction' },
+        el('option', { value: '', selected: !m.dir }, 'none'),
+        DIRS.map(d => el('option', { value: d, selected: m.dir === d }, d)));
+      const val = el('input', { id: id + '-val', type: 'number', step: 'any', value: m.threshold == null ? '' : String(m.threshold), 'aria-label': m.label + ' threshold' });
+      const on = el('input', { id: id + '-on', type: 'checkbox', checked: m.active, 'aria-label': m.label + ' on' });
+      const save = () => {
+        const t = val.value.trim();
+        return write(() => send('PUT', '/metrics/' + encodeURIComponent(m.metricKey), {
+          dir: dir.value || null, threshold: t === '' ? null : Number(t), active: on.checked,
+        }));
+      };
+      return el('tr', null, el('th', { scope: 'row' }, m.label), el('td', null, dir), el('td', null, val), el('td', null, on),
+        el('td', null, el('button', { type: 'button', class: 'btn btn-ghost', onclick: save }, 'Save')));
+    });
+    $('thrBody').replaceChildren(el('table', { class: 'thr-table' },
+      el('thead', null, el('tr', null, ['Column', 'Flag when', 'Value', 'On', ''].map(h => el('th', { scope: 'col' }, h)))),
+      el('tbody', null, rows)));
+  }
+
+  // ── Upload ────────────────────────────────────────────────────────────────
+  async function uploadFile(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const ws = $('upWeek').value;
+    const fd = new FormData();
+    fd.append('kind', input.dataset.kind);
+    fd.append('weekStart', ws);
+    fd.append('file', file);
+    showError('');
+    const note = $('uploadNote');
+    note.replaceChildren(el('p', null, `Loading ${file.name}…`));
+    input.disabled = true;
+    try {
+      const r = await api('/upload', { method: 'POST', body: fd });
+      const lines = [el('p', null, `${r.storeCount} stores loaded, ${r.flagged} flagged, ${r.removed} removed`)];
+      if (r.unknownHeaders.length) lines.push(el('p', null, 'Columns not in the standard list: ' + r.unknownHeaders.map(u => u.header).join(', ')));
+      if (r.unassigned.length) lines.push(el('p', null, 'Stores with no coach assigned: ' + r.unassigned.join(', ')));
+      note.replaceChildren(...lines);
+      await loadWeeks();
+      await selectWeek(ws);
+    } catch (e) {
+      note.replaceChildren();
+      showError(e.message);
+    } finally {
+      input.disabled = false;
+      input.value = '';
+    }
+  }
+
+  async function addColumn() {
+    const label = $('colLabel').value;
+    const ok = await write(() => send('POST', '/metrics', {
+      year: data.week.year, period: data.week.period, label, inputType: $('colType').value,
+    }));
+    if (ok) $('colLabel').value = '';
+  }
+
+  async function logout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/';
+  }
+
+  // ── Wiring ────────────────────────────────────────────────────────────────
+  $('prevWeek').addEventListener('click', () => {
+    const i = weeks.findIndex(w => w.weekStart === weekStart);
+    if (i >= 0 && i < weeks.length - 1) selectWeek(weeks[i + 1].weekStart);
+  });
+  $('nextWeek').addEventListener('click', () => {
+    const i = weeks.findIndex(w => w.weekStart === weekStart);
+    if (i > 0) selectWeek(weeks[i - 1].weekStart);
+  });
+  $('viewSheet').addEventListener('click', () => { view = 'sheet'; render(); });
+  $('viewOpen').addEventListener('click', () => { view = 'open'; render(); });
+  for (const id of ['upFrs', 'upSpeed', 'upHutbot']) $(id).addEventListener('change', e => uploadFile(e.target));
+  $('colAdd').addEventListener('click', addColumn);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel) closePanel(); });
+
+  init();
+</script>
+<script src="/js/pai-agent.js" defer></script>
+</body>
+</html>

@@ -113,6 +113,11 @@ app.get('/weekly-recap', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'weekly-recap.html'));
 });
 
+app.get('/frs', (req, res) => {
+  if (!req.session.user) return res.redirect('/');
+  res.sendFile(path.join(__dirname, 'public', 'frs.html'));
+});
+
 app.get('/daily-intel', (req, res) => {
   if (!req.session.user) return res.redirect('/');
   res.sendFile(path.join(__dirname, 'public', 'daily-intel.html'));
