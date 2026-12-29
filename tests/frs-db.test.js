@@ -24,7 +24,7 @@ test('deleteFlags cannot delete a flag that has comments', async () => {
   expect(q.mock.calls[0][0]).toMatch(/NOT EXISTS[\s\S]*frs_comments/);
 });
 
-test('insertFlag returns the existing row on a second call', async () => {
+test('insertFlag SQL carries the ON CONFLICT clause', async () => {
   q.mockResolvedValueOnce({ rows: [{ id: 'f1' }] }).mockResolvedValueOnce({ rows: [] });
   await frs.insertFlag({ weekStart: '2026-12-15', storeId: '000001', metricKey: 'x', origin: 'auto', status: 'waiting', by: 'u' });
   expect(q.mock.calls[0][0]).toContain('ON CONFLICT (week_start, store_id, metric_key)');
@@ -59,9 +59,34 @@ test('getFlag and getOpenFlags are camelCase', async () => {
   expect(o).toMatchObject({ weekStart: '2026-12-15', commentCount: 2, num: 3, text: null });
 });
 
-test('upsertValues batches 500 rows per statement', async () => {
-  const v = i => ({ rowType: 'store', rowKey: `k${i}`, storeId: '000001', rowOrder: i, metricKey: 'm', num: i, source: 'frs' });
-  await frs.upsertValues('2026-12-15', Array.from({ length: 501 }, (_, i) => v(i)));
-  expect(q).toHaveBeenCalledTimes(2);
-  expect(q.mock.calls[0][1]).toHaveLength(500 * 9);
+describe('upsertValues', () => {
+  let c;
+  const v = (i, k = `k${i}`) => ({ rowType: 'store', rowKey: k, storeId: '000001', rowOrder: i, metricKey: 'm', num: i, source: 'frs' });
+  beforeEach(() => {
+    c = { query: jest.fn().mockResolvedValue({ rows: [] }), release: jest.fn() };
+    getPool.mockReturnValue({ query: q, connect: jest.fn().mockResolvedValue(c) });
+  });
+
+  test('batches 500 rows per statement inside one transaction', async () => {
+    await frs.upsertValues('2026-12-15', Array.from({ length: 501 }, (_, i) => v(i)));
+    const s = c.query.mock.calls.map(x => x[0]);
+    expect(s[0]).toBe('BEGIN');
+    expect(s[3]).toBe('COMMIT');
+    expect(c.query.mock.calls[1][1]).toHaveLength(500 * 9);
+    expect(c.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('duplicate (rowKey, metricKey) collapses to one row, last value wins', async () => {
+    await frs.upsertValues('2026-12-15', [v(1, 'dup'), v(2, 'dup')]);
+    const args = c.query.mock.calls[1][1];
+    expect(args).toHaveLength(9);
+    expect(args[6]).toBe(2);
+  });
+
+  test('a failing batch rolls back, releases the client and rejects', async () => {
+    c.query.mockImplementation(async sql => { if (/INSERT/.test(sql)) throw new Error('boom'); return { rows: [] }; });
+    await expect(frs.upsertValues('2026-12-15', [v(1)])).rejects.toThrow('boom');
+    expect(c.query.mock.calls.map(x => x[0])).toContain('ROLLBACK');
+    expect(c.release).toHaveBeenCalledTimes(1);
+  });
 });

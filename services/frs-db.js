@@ -91,23 +91,35 @@ async function saveWeekLoad({ weekStart, year, period, week, kind, fileName, loa
 async function upsertValues(weekStart, values) {
   const p = getPool();
   if (!p) return null;
-  for (let i = 0; i < values.length; i += 500) {
+  // Last value wins: one statement may not touch the same row twice.
+  const uniq = [...new Map(values.map(v => [`${v.rowKey}|${v.metricKey}`, v])).values()];
+  const c = await p.connect();
+  try {
+    await c.query('BEGIN');
+    for (let i = 0; i < uniq.length; i += 500) {
     const args = [];
-    const rows = values.slice(i, i + 500).map(v => {
+    const rows = uniq.slice(i, i + 500).map(v => {
       args.push(weekStart, v.rowType, v.rowKey, v.storeId || null, v.rowOrder || 0,
                 v.metricKey, v.num === undefined ? null : v.num, v.text === undefined ? null : v.text, v.source);
       const n = args.length;
       return `($${n - 8},$${n - 7},$${n - 6},$${n - 5},$${n - 4},$${n - 3},$${n - 2},$${n - 1},$${n})`;
     });
-    await p.query(
+    await c.query(
       `INSERT INTO frs_values (week_start, row_type, row_key, store_id, row_order, metric_key, num, txt, source)
        VALUES ${rows.join(',')}
        ON CONFLICT (week_start, row_key, metric_key) DO UPDATE
        SET row_type = EXCLUDED.row_type, store_id = EXCLUDED.store_id, row_order = EXCLUDED.row_order,
            num = EXCLUDED.num, txt = EXCLUDED.txt, source = EXCLUDED.source`,
       args);
+    }
+    await c.query('COMMIT');
+  } catch (e) {
+    await c.query('ROLLBACK');
+    throw e;
+  } finally {
+    c.release();
   }
-  return { count: values.length };
+  return { count: uniq.length };
 }
 
 async function getWeeks() {
