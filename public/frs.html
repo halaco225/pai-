@@ -200,6 +200,7 @@
   const DIRS = ['below', 'above', 'outside'];
 
   let weeks = [];        // GET /weeks, newest first
+  let lastEnded = null;  // GET /weeks: the last week that has ended (Eastern), the upload box's default
   let wanted = null;     // the week most recently asked for
   let data = null;       // GET /week/:weekStart, the week on screen
   let openItems = [];    // GET /open
@@ -266,12 +267,14 @@
     $('userRole').textContent = String(me.user.role || '').toUpperCase();
     $('userInitial').textContent = String(me.user.name || '?').charAt(0).toUpperCase();
     await loadWeeks();
+    // Not the week on screen: an upload goes into whatever week this box says.
+    $('upWeek').value = lastEnded ? lastEnded.weekStart : '';
     if (weeks.length) await selectWeek(weeks[0].weekStart);
     else await findCurrentWeek();
   }
 
   async function loadWeeks() {
-    try { weeks = (await api('/weeks')).weeks; } catch (e) { showError(e.message); }
+    try { ({ weeks, lastEnded } = await api('/weeks')); } catch (e) { showError(e.message); }
   }
 
   // Load a week. `data` (and so the week every write sends) changes only when
@@ -295,13 +298,12 @@
   async function findCurrentWeek() {
     const tries = [lastDay(2), lastDay(4)];
     for (const d of tries) if (await loadWeek(d)) break;
-    $('upWeek').value = shownWeek() || tries[0];
     await refreshOpen();
     render();
   }
 
   async function selectWeek(ws) {
-    if (await loadWeek(ws)) $('upWeek').value = ws;
+    await loadWeek(ws);
     await afterLoad();
   }
 
@@ -472,7 +474,8 @@
     const seq = ++histSeq;
     const q = new URLSearchParams();
     if (hist.storeId) q.set('storeId', hist.storeId);
-    if (more && hist.comments.length) q.set('before', hist.comments[hist.comments.length - 1].writtenAt);
+    const last = more && hist.comments[hist.comments.length - 1];
+    if (last) { q.set('before', last.writtenAt); q.set('beforeId', last.id); }
     try {
       const page = await api('/comments' + (q.toString() ? '?' + q : ''));
       if (seq !== histSeq) return;
@@ -725,10 +728,25 @@
     if (err) showError(err);
   }
 
+  const KIND_NAME = { frs: 'FRS', speed: 'speed', hutbot: 'Hut Bot' };
+  // 'YYYY-MM-DD' -> 'Dec 22', read as UTC so no local zone shifts the day.
+  const shortDay = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
   async function uploadFile(input) {
     const file = input.files[0];
     if (!file) return;
     const ws = $('upWeek').value;
+    showError('');
+    // Name the week before anything is sent: a file in the wrong week is otherwise silent.
+    let w = null;
+    if (!ws) showError('Pick the week starting date first');
+    else try {
+      w = [lastEnded, data && data.week].find(x => x && x.weekStart === ws) || (await api('/week/' + ws)).week;
+    } catch (e) { showError(e.message); }
+    if (!w || !confirm(`Load this ${KIND_NAME[input.dataset.kind]} file as ${weekName(w.period, w.week)} (${shortDay(w.weekStart)} – ${shortDay(w.weekEnd)})?`)) {
+      input.value = '';
+      return;
+    }
     const fd = new FormData();
     fd.append('kind', input.dataset.kind);
     fd.append('weekStart', ws);

@@ -170,7 +170,9 @@ async function run(argv) {
   if (write && !getPool()) { console.log('No database configured'); return 1; }
   const roster = require('../routes/auth').USER_ROSTER;
   const hasPool = !!getPool();
-  const loaded = hasPool ? new Set((await db.getWeeks()).filter(w => w.loads.some(l => l.kind === 'import')).map(w => w.weekStart)) : new Set();
+  const weeks = hasPool ? await db.getWeeks() : [];
+  const loaded = new Set(weeks.filter(w => w.loads.some(l => l.kind === 'import')).map(w => w.weekStart));
+  const live = new Set(weeks.filter(w => w.loads.some(l => l.kind !== 'import')).map(w => w.weekStart));
   const seen = new Set(); // weeks already handled in this run, from any file
   let partial = 0;
 
@@ -183,7 +185,7 @@ async function run(argv) {
       const s = readSheet(ws, wbFiles, personsXml, week);
       if (!s.parsed.storeCount) { console.log(`${week.label}: no stores, ignored`); continue; } // an empty template tab
       const action = weekAction({
-        hasImportLoad: loaded.has(week.weekStart), seenThisRun: seen.has(week.weekStart),
+        hasImportLoad: loaded.has(week.weekStart), seenThisRun: seen.has(week.weekStart), hasLiveLoad: live.has(week.weekStart),
         importedCommentCount: hasPool && !loaded.has(week.weekStart) && !seen.has(week.weekStart) ? await db.countImportedComments(week.weekStart) : 0,
       });
       if (action === 'skip-duplicate') { console.log(`${week.label}: duplicate week, second copy ignored`); continue; }
@@ -197,6 +199,7 @@ async function run(argv) {
       total.unmatched += unmatched; total.waiting += tally.waiting; total.answered += tally.answered;
 
       if (action === 'skip-done') console.log(`  ${week.label} already imported${write ? ', skipped' : ''}`);
+      if (action === 'skip-live') console.log(`  ${week.label}: already has live data, skipped`);
       if (action === 'skip-partial') {
         partial++;
         console.log(`  ${week.label}: partly imported earlier (${await db.countImportedComments(week.weekStart)} comments)${write ? ', skipped; needs a manual look' : ''}`);
@@ -221,10 +224,12 @@ async function run(argv) {
   return write && partial ? 2 : 0;
 }
 
-// Never write a week twice: not from a second file, not after a load, not on top of a half-finished earlier run.
-function weekAction({ hasImportLoad, importedCommentCount, seenThisRun }) {
+// Never write a week twice: not from a second file, not after a load, not on top of a half-finished earlier run,
+// and never over a week an upload or pull has loaded (its flags and follow-ups are live).
+function weekAction({ hasImportLoad, importedCommentCount, seenThisRun, hasLiveLoad }) {
   if (seenThisRun) return 'skip-duplicate';
   if (hasImportLoad) return 'skip-done';
+  if (hasLiveLoad) return 'skip-live';
   return importedCommentCount > 0 ? 'skip-partial' : 'import';
 }
 

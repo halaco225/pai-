@@ -50,7 +50,8 @@ function parseFrsRows(rows) {
     // The label sits left of the first header column; a blank-label row is not a store.
     const li = row.slice(0, cols[0].i).findIndex(c => !isEmpty(c));
     if (li < 0) return;
-    const label = String(row[li]).trim();
+    // row_key is VARCHAR(120): a total's label is cut before it is counted, and a repeat's suffix fits inside.
+    const label = String(row[li]).trim().slice(0, 120);
     const storeId = normStoreId(label);
     const cells = cols.filter(c => !isEmpty(row[c.i]));
     if (!storeId && !cells.length) return;
@@ -61,7 +62,7 @@ function parseFrsRows(rows) {
       stores.add(storeId);
     } else {
       const n = totals[block][label] = (totals[block][label] || 0) + 1;
-      if (n > 1) rowKey = `${label} (${n})`;
+      if (n > 1) rowKey = `${label.slice(0, 120 - ` (${n})`.length)} (${n})`;
     }
     if (!order.has(rowKey)) order.set(rowKey, r);
     for (const { i, key } of cells) {

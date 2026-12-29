@@ -232,6 +232,18 @@ describe('POST /upload', () => {
     expect(res.body).toMatchObject({ flagged: 1, removed: 1 });
   });
 
+  test('an FRS file with no stores -> 400 and nothing saved', async () => {
+    mockUser = regionX;
+    parseFrsFile.mockReturnValue({ values: [{ rowType: 'total', rowKey: 'Total', storeId: null, rowOrder: 1, metricKey: 'net_sales', num: 5, text: null, source: 'frs' }], unknownHeaders: [], storeCount: 0 });
+    const res = await upload({ kind: 'frs', weekStart: WEEK });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'No stores found in that file' });
+    expect(db.upsertValues).not.toHaveBeenCalled();
+    expect(db.saveWeekLoad).not.toHaveBeenCalled();
+    expect(db.ensureMetric).not.toHaveBeenCalled();
+    expect(fs.existsSync(parseFrsFile.mock.calls[0][0])).toBe(false);
+  });
+
   test('speed upload uses the speed parser', async () => {
     mockUser = regionX;
     parseSpeedFile.mockReturnValue({ values: [sv('000001', 'otd', 20)] });
@@ -301,6 +313,15 @@ describe('reading', () => {
     const res = await request(app).get('/api/frs/open');
     expect(res.body.items).toHaveLength(1);
     expect(res.body.items[0]).toMatchObject({ storeId: '000001', storeName: 'Store One', label: 'RGM Hours', weekLabel: 'P13W3' });
+  });
+
+  test('GET /weeks names the last week that has ended in Eastern time, for the upload box', async () => {
+    // 00:30 Eastern on Tuesday Dec 29: P13W4 has just ended, though it is still Monday in some zones.
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T05:30:00Z'));
+    try {
+      const res = await request(app).get('/api/frs/weeks');
+      expect(res.body.lastEnded).toMatchObject({ weekStart: '2026-12-22', weekEnd: '2026-12-28', period: 13, week: 4 });
+    } finally { now.mockRestore(); }
   });
 
   test('a thrown error -> 500 with no detail', async () => {
@@ -785,6 +806,16 @@ describe('GET /comments', () => {
     const bad = await request(app).get('/api/frs/comments').query({ before: 'yesterday' });
     expect(bad.status).toBe(400);
     expect(bad.body).toEqual({ error: 'Bad date' });
+    expect(db.getCommentHistory).not.toHaveBeenCalled();
+  });
+
+  test('before and beforeId page together; a beforeId that is not a uuid -> 400', async () => {
+    await request(app).get('/api/frs/comments').query({ before: '2026-12-20T10:00:00.123456Z', beforeId: FLAG_ID });
+    expect(db.getCommentHistory.mock.calls[0][0]).toMatchObject({ before: '2026-12-20T10:00:00.123456Z', beforeId: FLAG_ID });
+    db.getCommentHistory.mockClear();
+    const bad = await request(app).get('/api/frs/comments').query({ before: '2026-12-20T10:00:00.123456Z', beforeId: 'c1' });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toEqual({ error: 'Bad id' });
     expect(db.getCommentHistory).not.toHaveBeenCalled();
   });
 });

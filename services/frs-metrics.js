@@ -1,6 +1,8 @@
 // The FRS metric catalogue: header text -> stable key. The same header can mean
 // different metrics in the top and bottom blocks, so lookups are per block.
 // Order here is the display order; the first alias is the label.
+const crypto = require('crypto');
+
 const T = 'top', B = 'bottom', X = 'extra';
 const ROWS = [
   [T, 'net_sales', ['Net Sales']],
@@ -71,11 +73,16 @@ for (const m of METRICS) {
   for (const a of m.aliases) BY_HEADER[m.block + '|' + norm(a)] = m.key;
 }
 
+// metric_key is VARCHAR(60). A longer key is cut and ends in a hash of the whole
+// header, so two long headers sharing a start stay two columns, and the same
+// header gets the same key every week and in every reader of the sheet.
 function metricKeyForHeader(block, header) {
   const key = BY_HEADER[block + '|' + norm(header)];
   if (key) return { key, known: true };
   const slug = norm(header).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return { key: 'x_' + block + '_' + slug, known: false };
+  const full = 'x_' + block + '_' + slug;
+  if (full.length <= 60) return { key: full, known: false };
+  return { key: full.slice(0, 51) + '_' + crypto.createHash('sha1').update(full).digest('hex').slice(0, 8), known: false };
 }
 
 module.exports = { METRICS, metricKeyForHeader };

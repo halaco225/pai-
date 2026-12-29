@@ -68,9 +68,16 @@ async function loadParsed({ weekStart, kind, parsed, fileName, loadedBy }) {
   ]);
   const { insert, removeIds } = reconcile(flags, all, metrics);
   for (const f of insert) await db.insertFlag({ weekStart: week.weekStart, ...f, origin: 'auto', status: 'waiting', by: loadedBy });
-  const removed = await db.deleteFlags(removeIds);
-  // A removed flag no longer waits on anyone: complete its follow-up and, if it was the last, the coach's reminder.
-  for (const f of flags) if (removeIds.includes(f.id)) await settleFollowUps(f, a);
+  // A flag's follow-up is completed before the flag goes, so none is left open with
+  // nothing pointing at it. One the tracker will not close keeps its flag (closeFollowUp logs its id).
+  const going = [];
+  for (const f of flags) {
+    if (!removeIds.includes(f.id)) continue;
+    if (!f.followUpId || (await closeFollowUp(f))) going.push(f);
+  }
+  const removed = await db.deleteFlags(going.map(f => f.id));
+  // Then the coach's reminder, if that was their last waiting item. Its own follow-up is already done.
+  for (const f of going) await settleFollowUps({ ...f, followUpId: null }, a);
   return {
     storeCount: parsed.storeCount != null ? parsed.storeCount : new Set(parsed.values.map(v => v.storeId).filter(Boolean)).size,
     flagged: insert.length, removed: removed || 0, unknownHeaders,

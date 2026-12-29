@@ -222,7 +222,8 @@ async function ensureMetric(key, label, block) {
   await p.query(
     `INSERT INTO frs_metrics (metric_key, label, block, sort)
      VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort), 0) + 1 FROM frs_metrics)) ON CONFLICT (metric_key) DO NOTHING`,
-    [key, label, block]);
+    // Cut to the column widths: label comes from file text.
+    [String(key).slice(0, 60), String(label).slice(0, 80), block]);
   return { key };
 }
 
@@ -384,14 +385,16 @@ async function getCellHistory(storeId, metricKey, limit) {
 
 // Every comment, newest first, with its cell. storeIds null = every store. One row more
 // than asked for says there is another page. written_at comes back as text with its
-// microseconds so `before` (the last row's value) pages without skipping a row.
-async function getCommentHistory({ storeIds = null, before, limit } = {}) {
+// microseconds; `before` + `beforeId` (the last row's) page on the same order as the
+// sort, so comments sharing one instant are neither skipped nor repeated.
+async function getCommentHistory({ storeIds = null, before, beforeId, limit } = {}) {
   const p = getPool();
   if (!p || (storeIds && !storeIds.length)) return { comments: [], more: false };
   const n = Math.min(Number.isInteger(limit) && limit > 0 ? limit : 100, 200);
   const args = [], where = [];
   if (storeIds) { args.push(storeIds); where.push(`f.store_id = ANY($${args.length})`); }
-  if (before) { args.push(before); where.push(`c.written_at < $${args.length}`); }
+  if (before && beforeId) { args.push(before, beforeId); where.push(`(c.written_at, c.id) < ($${args.length - 1}, $${args.length})`); }
+  else if (before) { args.push(before); where.push(`c.written_at < $${args.length}`); }
   args.push(n + 1);
   const { rows } = await p.query(
     `SELECT c.id, c.flag_id, ${D('f.week_start')} AS week_start, f.store_id, f.metric_key, f.status,

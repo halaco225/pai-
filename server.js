@@ -238,7 +238,7 @@ app.listen(PORT, async () => {
       // Last week's FRS at 9 a.m. Eastern; tick never throws and skips a loaded week.
       const frsPull = require('./services/frs-pull');
       setInterval(() => frsPull.tick(new Date()), 10 * 60 * 1000);
-      console.log('   FRS pull: armed ✓ (every 10m, 09:00 Eastern)');
+      console.log(process.env.FRS_AUTO_PULL === 'off' ? '   FRS pull: off (FRS_AUTO_PULL=off)' : '   FRS pull: armed ✓ (every 10m, 09:00 Eastern)');
     } else {
       console.log('   FRS pull: idle — no database');
     }

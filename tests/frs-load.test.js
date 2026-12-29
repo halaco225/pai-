@@ -27,3 +27,40 @@ test('saves the values and a load under the given name and user, flags by that u
   expect(db.insertFlag).toHaveBeenCalledWith(expect.objectContaining({ storeId: '000001', metricKey: 'rgm_hours', origin: 'auto', by: 'auto' }));
   expect(r).toEqual({ storeCount: 2, flagged: 1, removed: 0, unknownHeaders: [], unassigned: ['000009'] });
 });
+
+describe('a reload that removes flags with follow-ups', () => {
+  const rcDb = require('../services/rc-db');
+  const F1 = '11111111-1111-4111-8111-111111111111', F2 = '22222222-2222-4222-8222-222222222222', F3 = '33333333-3333-4333-8333-333333333333';
+  const fl = (id, storeId, followUpId) => ({ id, weekStart: WEEK, storeId, metricKey: 'rgm_hours', origin: 'auto', status: 'waiting', commentCount: 0, followUpId });
+  const parsed = { values: [sv('000001', 'rgm_hours', 50)], unknownHeaders: [] };
+  let errSpy, updates;
+  const tracker = refuse => ({ from: () => ({ update: () => ({ eq: async (col, id) => { updates.push(id); return { error: refuse.includes(id) ? { message: 'x' } : null }; } }) }) });
+
+  beforeEach(() => {
+    updates = [];
+    db.getValues.mockResolvedValue([sv('000001', 'rgm_hours', 50), sv('000002', 'rgm_hours', 50), sv('000003', 'rgm_hours', 50)]);
+    db.getFlags.mockResolvedValue([fl(F1, '000001', '55'), fl(F2, '000002', '66'), fl(F3, '000003', null)]);
+    db.deleteFlags.mockImplementation(async ids => ids.length);
+    errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => errSpy.mockRestore());
+
+  test('the follow-up is completed before its flag is deleted; one the tracker refuses keeps its flag', async () => {
+    rcDb.getServiceClient.mockReturnValue(tracker(['66']));
+    const r = await loadParsed({ weekStart: WEEK, kind: 'frs', parsed, fileName: 'f.xlsx', loadedBy: 'regionx' });
+    expect(updates).toEqual(['55', '66']);
+    expect(db.deleteFlags).toHaveBeenCalledTimes(1);
+    expect(db.deleteFlags).toHaveBeenCalledWith([F1, F3]);
+    expect(db.clearFlagFollowUp.mock.invocationCallOrder[0]).toBeLessThan(db.deleteFlags.mock.invocationCallOrder[0]);
+    expect(r.removed).toBe(2);
+    expect(errSpy.mock.calls).toEqual([['[FRS] tracker follow-up not completed for flag', F2]]);
+  });
+
+  test('no tracker: every flag with a follow-up is kept, the rest go, and the load still succeeds', async () => {
+    const r = await loadParsed({ weekStart: WEEK, kind: 'frs', parsed, fileName: 'f.xlsx', loadedBy: 'regionx' });
+    expect(db.deleteFlags).toHaveBeenCalledWith([F3]);
+    expect(r.removed).toBe(1);
+    expect(db.saveWeekLoad).toHaveBeenCalled();
+    expect(errSpy.mock.calls.map(c => c[1])).toEqual([F1, F2]);
+  });
+});

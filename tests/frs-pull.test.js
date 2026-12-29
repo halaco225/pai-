@@ -148,6 +148,17 @@ describe('tick', () => {
     expect(pullReport).not.toHaveBeenCalled();
   });
 
+  test('FRS_AUTO_PULL=off: the schedule does nothing, a manual pull still runs', async () => {
+    process.env.FRS_AUTO_PULL = 'off';
+    try {
+      await tick(TUE);
+      expect(db.getWeeks).not.toHaveBeenCalled();
+      expect(pullReport).not.toHaveBeenCalled();
+      parseFrsFile.mockReturnValue(stores(25));
+      expect((await pullWeek(WEEK, 'regionx')).ok).toBe(true);
+    } finally { delete process.env.FRS_AUTO_PULL; }
+  });
+
   test('does nothing outside 09:00 Eastern', async () => {
     await tick(new Date('2026-12-29T15:30:00Z'));
     expect(db.getWeeks).not.toHaveBeenCalled();

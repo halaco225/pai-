@@ -46,6 +46,12 @@ test('deleteFlags cannot delete a flag that has comments', async () => {
   expect(q.mock.calls[0][0]).toMatch(/NOT EXISTS[\s\S]*frs_comments/);
 });
 
+test('ensureMetric cuts the key to 60 and the label to 80, the column widths', async () => {
+  await frs.ensureMetric('x_top_' + 'k'.repeat(100), 'L'.repeat(200), 'top');
+  const [key, label, block] = q.mock.calls[0][1];
+  expect([key.length, label.length, block]).toEqual([60, 80, 'top']);
+});
+
 test('insertFlag SQL carries the ON CONFLICT clause', async () => {
   q.mockResolvedValueOnce({ rows: [{ id: 'f1' }] }).mockResolvedValueOnce({ rows: [] });
   await frs.insertFlag({ weekStart: '2026-12-15', storeId: '000001', metricKey: 'x', origin: 'auto', status: 'waiting', by: 'u' });
@@ -184,6 +190,31 @@ describe('getCommentHistory', () => {
     const r = await frs.getCommentHistory({ storeIds: null, limit: 2 });
     expect(r.comments.map(c => c.id)).toEqual(['c3', 'c2']);
     expect(r.more).toBe(true);
+  });
+
+  // A fake pool that runs the page's WHERE and ORDER over a list, from the SQL text and its args.
+  test('three comments at one instant: page size 2 then the rest, none skipped or repeated', async () => {
+    const T = '2026-12-22T10:00:00.000000Z';
+    const all = [row(1, { id: 'a1', written_at: T }), row(2, { id: 'b2', written_at: T }), row(3, { id: 'c3', written_at: T })];
+    q.mockImplementation(async (sql, args) => {
+      let rows = [...all].sort((x, y) => (y.written_at.localeCompare(x.written_at) || y.id.localeCompare(x.id)));
+      const tuple = /\(c\.written_at, c\.id\) < \(\$(\d+), \$(\d+)\)/.exec(sql);
+      const plain = /c\.written_at < \$(\d+)/.exec(sql);
+      if (tuple) {
+        const [w, id] = [args[tuple[1] - 1], args[tuple[2] - 1]];
+        rows = rows.filter(r => r.written_at < w || (r.written_at === w && r.id < id));
+      } else if (plain) rows = rows.filter(r => r.written_at < args[plain[1] - 1]);
+      return { rows: rows.slice(0, args[args.length - 1]) };
+    });
+    const one = await frs.getCommentHistory({ storeIds: null, limit: 2 });
+    expect(one.comments.map(c => c.id)).toEqual(['c3', 'b2']);
+    expect(one.more).toBe(true);
+    const last = one.comments[1];
+    const two = await frs.getCommentHistory({ storeIds: null, limit: 2, before: last.writtenAt, beforeId: last.id });
+    expect(two.comments.map(c => c.id)).toEqual(['a1']);
+    expect(two.more).toBe(false);
+    expect(q.mock.calls[1][0]).toMatch(/\(c\.written_at, c\.id\) < \(\$1, \$2\)/);
+    expect(q.mock.calls[1][1]).toEqual([T, 'b2', 3]);
   });
 
   test('no pool gives an empty page', async () => {

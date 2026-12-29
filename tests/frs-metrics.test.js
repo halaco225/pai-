@@ -14,6 +14,16 @@ test('spacing and case do not matter', () =>
   expect(metricKeyForHeader('bottom', '  of deliveries ').key).toBe('of_deliveries'));
 test('an unknown header is kept, not dropped', () =>
   expect(metricKeyForHeader('top', 'Brand New Column!')).toEqual({ key: 'x_top_brand_new_column', known: false }));
+test('a 200-character header fits the 60-character key, and two that share a start stay apart', () => {
+  const a = 'Q'.repeat(194) + ' first', b = 'Q'.repeat(193) + ' second';
+  const ka = metricKeyForHeader('bottom', a).key, kb = metricKeyForHeader('bottom', b).key;
+  expect([a.length, b.length]).toEqual([200, 200]);
+  expect(ka.length).toBeLessThanOrEqual(60);
+  expect(kb.length).toBeLessThanOrEqual(60);
+  expect(ka).not.toBe(kb);
+  expect(metricKeyForHeader('bottom', a).key).toBe(ka);
+  expect(metricKeyForHeader('top', 'Z'.repeat(200))).toMatchObject({ known: false });
+});
 test('keys are unique and ten have thresholds', () => {
   expect(new Set(METRICS.map(m => m.key)).size).toBe(METRICS.length);
   expect(METRICS.filter(m => m.threshold !== null)).toHaveLength(10);

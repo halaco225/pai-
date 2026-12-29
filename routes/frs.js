@@ -15,7 +15,7 @@ const { nextStatus } = require('../services/frs-flags');
 const access = require('../services/frs-access');
 const fu = require('../services/frs-followups');
 const { loadParsed, settleFollowUps, closeFollowUp, trackerClient } = require('../services/frs-load');
-const { pullWeek, easternDay } = require('../services/frs-pull');
+const { pullWeek, easternDay, weekToPull } = require('../services/frs-pull');
 
 const UPLOAD_DIR = '/tmp/uploads';
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -84,7 +84,11 @@ router.use(requireAuth);
 
 router.get('/weeks', wrap(async (req, res) => {
   const weeks = await db.getWeeks();
-  res.json({ weeks: weeks.map(w => ({ weekStart: w.weekStart, label: (weekFromDate(w.weekStart) || {}).label || null, loads: w.loads })) });
+  res.json({
+    weeks: weeks.map(w => ({ weekStart: w.weekStart, label: (weekFromDate(w.weekStart) || {}).label || null, loads: w.loads })),
+    // The upload box's default: the last week that has ended, in Eastern time.
+    lastEnded: weekToPull(new Date(Date.now())) || null,
+  });
 }));
 
 router.get('/week/:weekStart', wrap(async (req, res) => {
@@ -154,16 +158,17 @@ router.get('/cell', wrap(async (req, res) => {
   res.json({ history: await db.getCellHistory(storeId, req.query.metricKey, 26) });
 }));
 
-// Every comment in the user's scope, newest first; `before` is the last row's writtenAt.
+// Every comment in the user's scope, newest first; `before` and `beforeId` are the last row's writtenAt and id.
 router.get('/comments', wrap(async (req, res) => {
-  const { storeId: sid, before, limit } = req.query;
+  const { storeId: sid, before, beforeId, limit } = req.query;
   const one = sid === undefined ? null : storeOf(sid);
   if (sid !== undefined && !one) return fail(res, 400, 'Unknown store');
   if (before !== undefined && !(typeof before === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(before) && !isNaN(Date.parse(before)))) return fail(res, 400, 'Bad date');
+  if (beforeId !== undefined && !(typeof beforeId === 'string' && UUID.test(beforeId))) return fail(res, 400, 'Bad id');
   const stores = access.storesFor(req.session.user, await db.getAssignments());
   if (one && !stores.has(one)) return fail(res, 403, 'Not your store');
   const n = Math.floor(Number(limit));
-  res.json(await db.getCommentHistory({ storeIds: one ? [one] : [...stores], before, limit: Number.isFinite(n) ? n : undefined }));
+  res.json(await db.getCommentHistory({ storeIds: one ? [one] : [...stores], before, beforeId, limit: Number.isFinite(n) ? n : undefined }));
 }));
 
 router.post('/comment', wrap(async (req, res) => {
@@ -335,6 +340,8 @@ router.post('/upload', uploader, wrap(async (req, res) => {
 
     let parsed;
     try { parsed = parse(req.file.path); } catch (e) { return fail(res, 400, e.message); }
+    // A wrong file or an empty template must not load totals or mark the week as loaded.
+    if (req.body.kind === 'frs' && !parsed.storeCount) return fail(res, 400, 'No stores found in that file');
     res.json(await loadParsed({ weekStart: week.weekStart, kind: req.body.kind, parsed, fileName: req.file.originalname, loadedBy: req.session.user.username }));
   } finally {
     if (req.file) fs.unlink(req.file.path, () => {});

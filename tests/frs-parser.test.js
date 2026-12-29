@@ -86,6 +86,24 @@ test('a store in the top block only is still counted', () =>
   expect(parseFrsRows([H, ['S000001', 1], [null, 'Count', 'LY Count'], ['S000002', 1]]).storeCount).toBe(2));
 test('a store label with trailing spaces matches', () =>
   expect(parseFrsRows([H, ['S000001 - First St   ', 1]]).values[0].storeId).toBe('000001'));
+test('two 200-character headers that share a start are two columns, each key within 60', () => {
+  const a = 'Q'.repeat(194) + ' first', b = 'Q'.repeat(193) + ' second';
+  const r = parseFrsRows([[null, 'Net Sales', a, b], ['S000001', 1, 2, 3]]);
+  expect(r.unknownHeaders).toHaveLength(2);
+  const [ka, kb] = r.unknownHeaders.map(u => u.key);
+  expect(ka).not.toBe(kb);
+  expect([ka.length <= 60, kb.length <= 60]).toEqual([true, true]);
+  expect([pick(r.values, '000001', ka).num, pick(r.values, '000001', kb).num]).toEqual([2, 3]);
+});
+test('a 300-character total label fits the 120-character row key, and a repeat stays apart', () => {
+  const long = 'T'.repeat(300);
+  const r = parseFrsRows([H, [long, 1], [long, 2]]);
+  const rk = keys(r.values, 'net_sales');
+  expect(rk).toHaveLength(2);
+  expect(rk.every(k => k.length <= 120)).toBe(true);
+  expect(rk[0]).not.toBe(rk[1]);
+  expect(rk[1].endsWith(' (2)')).toBe(true);
+});
 test('a numeric header cell is looked up as text', () => {
   const r = parseFrsRows([[null, 'Net Sales', 2024], ['S000001', 1, 2]]);
   expect(r.unknownHeaders).toEqual([{ block: 'top', header: '2024', key: 'x_top_2024' }]);

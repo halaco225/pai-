@@ -37,3 +37,12 @@ test('weekAction: one decision per week', () => {
   expect(weekAction({ ...base, importedCommentCount: 3 })).toBe('skip-partial');
   expect(weekAction({ ...base, seenThisRun: true, hasImportLoad: true })).toBe('skip-duplicate');
 });
+
+test('weekAction: a week with a live load is never imported over', () => {
+  const { weekAction } = require('../scripts/import-frs-workbooks');
+  const base = { hasImportLoad: false, importedCommentCount: 0, seenThisRun: false, hasLiveLoad: true };
+  expect(weekAction(base)).toBe('skip-live');
+  expect(weekAction({ ...base, importedCommentCount: 3 })).toBe('skip-live');
+  expect(weekAction({ ...base, hasImportLoad: true })).toBe('skip-done');
+  expect(weekAction({ ...base, seenThisRun: true })).toBe('skip-duplicate');
+});

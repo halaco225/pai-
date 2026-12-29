@@ -66,7 +66,9 @@ async function pullWeek(weekStart, by) {
 }
 
 let running = false;
+// FRS_AUTO_PULL=off stops the schedule only; the Pull button still works.
 async function tick(now) {
+  if (process.env.FRS_AUTO_PULL === 'off') return;
   if (running || !isDue(now)) return;
   running = true;
   try {
