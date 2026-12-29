@@ -33,28 +33,28 @@ let pulling = false;
 async function pullWeek(weekStart, by) {
   if (pulling) return { ok: false, error: 'A pull is already running' };
   pulling = true;
-  const week = weekFromDate(weekStart);
-  let file = null, result;
   try {
-    const got = await pullReport('FRS', week.weekEnd);
-    if (!got.success) throw new Error(got.error || 'The report did not download');
-    file = got.filePath;
-    const parsed = parseFrsFile(file);
-    const n = parsed.storeCount != null ? parsed.storeCount : new Set(parsed.values.map(v => v.storeId).filter(Boolean)).size;
-    // A wrong report or an empty week must not look like a load.
-    if (n < MIN_STORES) throw new Error(`The report had ${n} stores, expected at least ${MIN_STORES}`);
-    result = { ok: true, ...(await loadParsed({ weekStart, kind: 'frs', parsed, fileName: 'pulled from One Data Source', loadedBy: by })) };
-  } catch (e) {
-    result = { ok: false, error: e.message };
-  } finally {
-    if (file) fs.rmSync(file, { force: true });
-  }
-  try {
+    const week = weekFromDate(weekStart);
+    let file = null, result;
+    try {
+      const got = await pullReport('FRS', week.weekEnd);
+      if (!got.success) throw new Error(got.error || 'The report did not download');
+      file = got.filePath;
+      const parsed = parseFrsFile(file);
+      const n = parsed.storeCount != null ? parsed.storeCount : new Set(parsed.values.map(v => v.storeId).filter(Boolean)).size;
+      // A wrong report or an empty week must not look like a load.
+      if (n < MIN_STORES) throw new Error(`The report had ${n} stores, expected at least ${MIN_STORES}`);
+      result = { ok: true, ...(await loadParsed({ weekStart, kind: 'frs', parsed, fileName: 'pulled from One Data Source', loadedBy: by })) };
+    } catch (e) {
+      result = { ok: false, error: e.message };
+    } finally {
+      if (file) fs.rmSync(file, { force: true });
+    }
     await db.savePullAttempt({ weekStart, ok: result.ok, message: result.ok ? null : result.error, by });
+    return result;
   } finally {
     pulling = false;
   }
-  return result;
 }
 
 let running = false;

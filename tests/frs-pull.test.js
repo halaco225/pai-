@@ -37,16 +37,24 @@ describe('when', () => {
     expect(weekToPull(new Date('2026-12-29T14:00:00Z')).weekStart).toBe(WEEK);
   });
 
-  test('isDue at 09:30 Eastern in winter, not at 08:30 or 10:30', () => {
+  test('isDue at 14:30 UTC on Tuesday (09:30 Eastern, winter)', () => {
     expect(isDue(TUE)).toBe(true);
+  });
+
+  test('not due at 13:30 UTC (08:30 Eastern)', () => {
     expect(isDue(new Date('2026-12-29T13:30:00Z'))).toBe(false);
+  });
+
+  test('not due at 15:30 UTC (10:30 Eastern)', () => {
     expect(isDue(new Date('2026-12-29T15:30:00Z'))).toBe(false);
   });
 
-  test('Wednesday 2026-12-30 at 09:30 Eastern is due, still for the week starting 2026-12-22', () => {
-    const wed = new Date('2026-12-30T14:30:00Z');
-    expect(isDue(wed)).toBe(true);
-    expect(weekToPull(wed).weekStart).toBe(WEEK);
+  test('Wednesday 2026-12-30 at 09:30 Eastern is due', () => {
+    expect(isDue(new Date('2026-12-30T14:30:00Z'))).toBe(true);
+  });
+
+  test('weekToPull on Wednesday 2026-12-30 is still the week starting 2026-12-22', () => {
+    expect(weekToPull(new Date('2026-12-30T14:30:00Z')).weekStart).toBe(WEEK);
   });
 
   test('a Tuesday in July is due at 13:30 UTC (09:30 daylight time)', () => {
