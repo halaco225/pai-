@@ -43,6 +43,7 @@ const ROWS = [
   [B, 'prod_lt15', ['Prod % < 15']],
   [B, 'otd', ['OTD', 'PTD OTD']],
   [B, 'avg_make_time', ['Avg Make Time']],
+  [B, 'avg_prod_time', ['Avg Prod Time']],
   [B, 'turn_lt1', ['Turn % < 1']],
   [B, 'rack_time', ['Rack Time']],
   [B, 'of_deliveries', ['OF Deliveries']],

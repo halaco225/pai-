@@ -24,6 +24,12 @@ test('a 200-character header fits the 60-character key, and two that share a sta
   expect(metricKeyForHeader('bottom', a).key).toBe(ka);
   expect(metricKeyForHeader('top', 'Z'.repeat(200))).toMatchObject({ known: false });
 });
+test('Avg Prod Time is its own bottom metric, right after Avg Make Time', () => {
+  const i = METRICS.findIndex(m => m.key === 'avg_make_time');
+  expect(METRICS[i + 1]).toMatchObject({ key: 'avg_prod_time', label: 'Avg Prod Time', block: 'bottom', dir: null, threshold: null });
+  expect(metricKeyForHeader('bottom', 'Avg Prod Time').key).toBe('avg_prod_time');
+  expect(metricKeyForHeader('bottom', 'Avg Make Time').key).toBe('avg_make_time');
+});
 test('keys are unique and ten have thresholds', () => {
   expect(new Set(METRICS.map(m => m.key)).size).toBe(METRICS.length);
   expect(METRICS.filter(m => m.threshold !== null)).toHaveLength(10);

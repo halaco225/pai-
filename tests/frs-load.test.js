@@ -28,6 +28,13 @@ test('saves the values and a load under the given name and user, flags by that u
   expect(r).toEqual({ storeCount: 2, flagged: 1, removed: 0, unknownHeaders: [], unassigned: ['000009'] });
 });
 
+test('an FRS load after a speed load leaves only the speed file\'s two columns alone', async () => {
+  db.getWeeks.mockResolvedValue([{ weekStart: WEEK, loads: [{ kind: 'speed' }] }]);
+  const keys = ['otd', 'avg_prod_time', 'avg_delivery', 'pct_lt30', 'pct_gt45', 'prod_lt15', 'avg_make_time', 'rgm_hours'];
+  await loadParsed({ weekStart: WEEK, kind: 'frs', parsed: { values: keys.map(k => sv('000001', k, 1)), unknownHeaders: [] }, fileName: 'f.xlsx', loadedBy: 'regionx' });
+  expect(db.upsertValues.mock.calls[0][1].map(v => v.metricKey)).toEqual(keys.slice(2));
+});
+
 describe('a reload that removes flags with follow-ups', () => {
   const rcDb = require('../services/rc-db');
   const F1 = '11111111-1111-4111-8111-111111111111', F2 = '22222222-2222-4222-8222-222222222222', F3 = '33333333-3333-4333-8333-333333333333';

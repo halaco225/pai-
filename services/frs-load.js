@@ -7,8 +7,8 @@ const access = require('./frs-access');
 const rcDb = require('./rc-db');
 const fu = require('./frs-followups');
 
-// The speed report's columns (frs-extras-parser SPEED.cols); an FRS load must not overwrite them.
-const SPEED_KEYS = new Set(['avg_delivery', 'pct_lt30', 'pct_gt45', 'prod_lt15', 'otd', 'avg_make_time']);
+// The speed report's columns; an FRS load must not overwrite them.
+const SPEED_KEYS = new Set(require('./parsers/frs-extras-parser').SPEED_KEYS);
 
 // ── Tracker follow-ups. P.AI only writes follow_ups rows; RC Tracker sends the texts.
 const trackerClient = () => rcDb.getServiceClient() || rcDb.getClient();

@@ -16,7 +16,10 @@ jest.mock('../routes/auth', () => ({
 }));
 jest.mock('../services/frs-db');
 jest.mock('../services/parsers/frs-parser', () => ({ parseFrsFile: jest.fn() }));
-jest.mock('../services/parsers/frs-extras-parser', () => ({ parseSpeedFile: jest.fn(), parseRoutinesFile: jest.fn() }));
+jest.mock('../services/parsers/frs-extras-parser', () => ({
+  parseSpeedFile: jest.fn(), parseRoutinesFile: jest.fn(),
+  SPEED_KEYS: jest.requireActual('../services/parsers/frs-extras-parser').SPEED_KEYS,
+}));
 jest.mock('../services/rc-db');
 jest.mock('../services/intel-ods', () => ({ pullReport: jest.fn() }));
 

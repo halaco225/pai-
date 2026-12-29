@@ -7,6 +7,7 @@ const { cellValue, isEmpty } = require('./frs-parser');
 const norm = s => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 
 // cols: [[header, metricKey, scale]]; storeHeaders: accepted names for the store column.
+// A wanted column that is absent is skipped; the file is refused only when none is there.
 function parseExtras(rows, { kind, source, storeHeaders, cols }) {
   const wanted = storeHeaders.map(norm);
   const hr = rows.findIndex(r => (r || []).some(c => wanted.includes(norm(c))));
@@ -14,18 +15,15 @@ function parseExtras(rows, { kind, source, storeHeaders, cols }) {
   if (hr < 0) throw miss(storeHeaders[0]);
   const head = rows[hr].map(norm);
   const storeCol = head.findIndex(h => wanted.includes(h));
-  const idx = cols.map(([name]) => {
-    const i = head.indexOf(norm(name));
-    if (i < 0) throw miss(name);
-    return i;
-  });
+  const present = cols.map(([name, metricKey, scale]) => ({ i: head.indexOf(norm(name)), metricKey, scale })).filter(c => c.i >= 0);
+  if (!present.length) throw miss(cols[0][0]);
   const values = [], seen = new Set();
   for (const row of rows.slice(hr + 1)) {
     const storeId = row && normStoreId(row[storeCol]);
     if (!storeId || seen.has(storeId)) continue;
     seen.add(storeId);
-    cols.forEach(([, metricKey, scale], k) => {
-      const c = row[idx[k]];
+    present.forEach(({ i, metricKey, scale }) => {
+      const c = row[i];
       if (isEmpty(c)) return;
       const v = cellValue(c);
       // A cell written with a % sign is already a percentage.
@@ -38,13 +36,10 @@ function parseExtras(rows, { kind, source, storeHeaders, cols }) {
 
 const SPEED = {
   kind: 'speed', source: 'speed', storeHeaders: ['Restaurant'],
+  // Period-to-date, as the owner reads them; every other column in the export is ignored.
   cols: [
-    ['Avg Delivery Time', 'avg_delivery', 1],
-    ['% Deliveries <30 Min', 'pct_lt30', 100],
-    ['% Deliveries >45 Min', 'pct_gt45', 100],
-    ['Prod < 15 Min %', 'prod_lt15', 100],
     ['Average OTD', 'otd', 1],
-    ['Avg Make Time', 'avg_make_time', 1],
+    ['Avg Prod Time', 'avg_prod_time', 1],
   ],
 };
 const ROUTINES = {
@@ -58,6 +53,7 @@ const readRows = p => {
 };
 
 module.exports = {
+  SPEED_KEYS: SPEED.cols.map(c => c[1]),
   parseSpeedRows: rows => parseExtras(rows, SPEED),
   parseRoutinesRows: rows => parseExtras(rows, ROUTINES),
   parseSpeedFile: p => parseExtras(readRows(p), SPEED),

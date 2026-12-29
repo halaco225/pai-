@@ -20,6 +20,18 @@ test('initFrsDB creates the seven tables and seeds without resetting thresholds'
   expect(sqls().some(s => s.includes('ON CONFLICT (metric_key) DO NOTHING'))).toBe(true);
 });
 
+// An existing database keeps its old sorts; the new row's sort ties with the row it was
+// placed before (turn_lt1), and ORDER BY sort, metric_key puts avg_prod_time first.
+test('initFrsDB seeds avg_prod_time on an existing database, just after Avg Make Time', async () => {
+  await frs.initFrsDB();
+  const seeds = q.mock.calls.filter(c => /INSERT INTO frs_metrics/.test(c[0]));
+  const make = seeds.find(c => c[1][0] === 'avg_make_time')[1];
+  const prod = seeds.find(c => c[1][0] === 'avg_prod_time');
+  expect(prod[0]).toContain('ON CONFLICT (metric_key) DO NOTHING');
+  expect(prod[1]).toEqual(['avg_prod_time', 'Avg Prod Time', 'bottom', make[3] + 1, null, null]);
+  expect('avg_prod_time' < 'turn_lt1').toBe(true);
+});
+
 test('claimReminder is false when the coach already has a row', async () => {
   q.mockResolvedValueOnce({ rows: [], rowCount: 0 });
   await expect(frs.claimReminder({ weekStart: '2026-12-15', coach: 'Coach A', by: 'u' })).resolves.toBe(false);
