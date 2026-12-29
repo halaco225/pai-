@@ -75,6 +75,10 @@ async function initFrsDB() {
     created_by VARCHAR(50), created_at TIMESTAMPTZ DEFAULT NOW(),
     PRIMARY KEY (week_start, coach)
   )`);
+  await p.query(`CREATE TABLE IF NOT EXISTS frs_pull_attempts (
+    id SERIAL PRIMARY KEY, week_start DATE NOT NULL, ok BOOLEAN NOT NULL, message TEXT,
+    "by" VARCHAR(50), at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
   // DO NOTHING so a threshold an admin changed is never reset by a deploy.
   for (let i = 0; i < METRICS.length; i++) {
     const m = METRICS[i];
@@ -93,6 +97,22 @@ async function saveWeekLoad({ weekStart, year, period, week, kind, fileName, loa
      VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [weekStart, year, period, week, kind, fileName || null, loadedBy]);
   return { weekStart, year, period, week, kind };
+}
+
+async function savePullAttempt({ weekStart, ok, message, by }) {
+  const p = getPool();
+  if (!p) return null;
+  await p.query(`INSERT INTO frs_pull_attempts (week_start, ok, message, "by") VALUES ($1,$2,$3,$4)`,
+    [weekStart, ok, message || null, by || null]);
+  return { weekStart, ok };
+}
+
+async function lastPullAttempt(weekStart) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(
+    `SELECT ok, message, at FROM frs_pull_attempts WHERE week_start = $1 ORDER BY at DESC, id DESC LIMIT 1`, [weekStart]);
+  return rows[0] || null;
 }
 
 async function upsertValues(weekStart, values) {
@@ -368,7 +388,7 @@ async function getWinScores(weekEnd) {
 }
 
 module.exports = {
-  initFrsDB, saveWeekLoad, upsertValues, getWeeks, getValues,
+  initFrsDB, saveWeekLoad, savePullAttempt, lastPullAttempt, upsertValues, getWeeks, getValues,
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
   setFlagFollowUp, getReminder, saveReminder, deleteReminder,

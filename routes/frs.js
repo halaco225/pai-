@@ -11,17 +11,16 @@ const db = require('../services/frs-db');
 const { normStoreId, weekFromDate, weekFromParts } = require('../services/frs-week');
 const { parseFrsFile } = require('../services/parsers/frs-parser');
 const { parseSpeedFile, parseRoutinesFile } = require('../services/parsers/frs-extras-parser');
-const { reconcile, nextStatus } = require('../services/frs-flags');
+const { nextStatus } = require('../services/frs-flags');
 const access = require('../services/frs-access');
-const rcDb = require('../services/rc-db');
 const fu = require('../services/frs-followups');
+const { loadParsed, settleFollowUps, trackerClient } = require('../services/frs-load');
+const { pullWeek, easternDay } = require('../services/frs-pull');
 
 const UPLOAD_DIR = '/tmp/uploads';
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 25 * 1024 * 1024 } });
 
-// The speed report's columns (frs-extras-parser SPEED.cols); an FRS load must not overwrite them.
-const SPEED_KEYS = new Set(['avg_delivery', 'pct_lt30', 'pct_gt45', 'prod_lt15', 'otd', 'avg_make_time']);
 const PARSERS = { frs: parseFrsFile, speed: parseSpeedFile, hutbot: parseRoutinesFile };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIONS = ['close', 'reopen', 'clear'];
@@ -43,7 +42,6 @@ const cellExists = (values, storeId, metricKey) =>
   values.some(v => v.rowType === 'store' && v.storeId === storeId && v.metricKey === metricKey);
 
 // ── Tracker follow-ups. P.AI only writes follow_ups rows; RC Tracker sends the texts.
-const trackerClient = () => rcDb.getServiceClient() || rcDb.getClient();
 const ymdUtc = ms => new Date(ms).toISOString().slice(0, 10);
 
 // A real YYYY-MM-DD, not before today (UTC). Missing means tomorrow.
@@ -73,27 +71,6 @@ async function storeOrComplete(client, id, store) {
   try { return await store(); } catch (e) {
     await fu.completeFollowUp(client, id).catch(() => console.error('[FRS] follow-up left open', id));
     throw e;
-  }
-}
-
-// For a flag that has just left `waiting`: complete its follow-up, then the coach's
-// weekly reminder once none of their flags that week is waiting. Never throws: the
-// change that called it is already saved.
-async function settleFollowUps(flag, a) {
-  try {
-    const coach = a[flag.storeId] && a[flag.storeId].area_coach;
-    const reminder = coach ? await db.getReminder(flag.weekStart, coach) : null;
-    if (!flag.followUpId && !reminder) return;
-    const client = trackerClient();
-    if (!client) throw new Error('Tracker is not configured');
-    if (flag.followUpId) await fu.completeFollowUp(client, flag.followUpId);
-    if (!reminder) return;
-    const left = (await db.getFlags(flag.weekStart)).some(f => f.status === 'waiting' && a[f.storeId] && a[f.storeId].area_coach === coach);
-    if (left) return;
-    await fu.completeFollowUp(client, reminder.followUpId);
-    await db.deleteReminder(flag.weekStart, coach);
-  } catch (e) {
-    console.error('[FRS] tracker follow-up not completed for flag', flag.id);
   }
 }
 
@@ -134,6 +111,7 @@ router.get('/week/:weekStart', wrap(async (req, res) => {
     can: { upload: reviewer, review: reviewer, remind: reviewer, thresholds: access.canEditThresholds(user) },
     // For the page's confirm(): how many coaches Remind coaches would reach.
     coachesWaiting: reviewer ? waitingByCoach(user, flags, a).byCoach.size : 0,
+    ...(reviewer ? { lastPull: (await db.lastPullAttempt(week.weekStart)) || null } : {}),
   });
 }));
 
@@ -303,37 +281,26 @@ router.post('/upload', uploader, wrap(async (req, res) => {
     if (!parse) return fail(res, 400, 'Unknown kind');
     const week = weekOf(req.body.weekStart);
     if (!week) return fail(res, 400, 'Not the start of a fiscal week');
-    const kind = req.body.kind;
-    const user = req.session.user;
 
     let parsed;
     try { parsed = parse(req.file.path); } catch (e) { return fail(res, 400, e.message); }
-    const unknownHeaders = parsed.unknownHeaders || [];
-    let values = parsed.values;
-    for (const u of unknownHeaders) await db.ensureMetric(u.key, u.header, u.block);
-    if (kind === 'frs') {
-      const loaded = (await db.getWeeks()).find(w => w.weekStart === week.weekStart);
-      if (loaded && loaded.loads.some(l => l.kind === 'speed')) values = values.filter(v => !SPEED_KEYS.has(v.metricKey));
-    }
-    await db.upsertValues(week.weekStart, values);
-    await db.saveWeekLoad({ weekStart: week.weekStart, year: week.year, period: week.period, week: week.week, kind, fileName: req.file.originalname, loadedBy: user.username });
-
-    const [all, metrics, flags, a] = await Promise.all([
-      db.getValues(week.weekStart), db.getMetrics(week.year, week.period), db.getFlags(week.weekStart), db.getAssignments(),
-    ]);
-    const { insert, removeIds } = reconcile(flags, all, metrics);
-    for (const f of insert) await db.insertFlag({ weekStart: week.weekStart, ...f, origin: 'auto', status: 'waiting', by: user.username });
-    const removed = await db.deleteFlags(removeIds);
-    // A removed flag no longer waits on anyone: complete its follow-up and, if it was the last, the coach's reminder.
-    for (const f of flags) if (removeIds.includes(f.id)) await settleFollowUps(f, a);
-    res.json({
-      storeCount: parsed.storeCount != null ? parsed.storeCount : new Set(parsed.values.map(v => v.storeId).filter(Boolean)).size,
-      flagged: insert.length, removed: removed || 0, unknownHeaders,
-      unassigned: access.unassigned(parsed.values, a),
-    });
+    res.json(await loadParsed({ weekStart: week.weekStart, kind: req.body.kind, parsed, fileName: req.file.originalname, loadedBy: req.session.user.username }));
   } finally {
     if (req.file) fs.unlink(req.file.path, () => {});
   }
+}));
+
+// Fetch a finished week's FRS from One Data Source. It can take minutes; a failure
+// writes only its attempt row and comes back as 502 with the reason.
+router.post('/pull', wrap(async (req, res) => {
+  const user = req.session.user;
+  if (!access.canUpload(user)) return fail(res, 403, 'Only a reviewer can do that');
+  const week = weekOf((req.body || {}).weekStart);
+  if (!week) return fail(res, 400, 'Not the start of a fiscal week');
+  if (week.weekEnd >= easternDay(new Date())) return fail(res, 400, 'That week has not ended');
+  const r = await pullWeek(week.weekStart, user.username);
+  if (!r.ok) return fail(res, 502, r.error);
+  res.json(r);
 }));
 
 router.get('/metrics', wrap(async (req, res) => {

@@ -26,7 +26,7 @@ const ORG_SCOPE = { orgType: 'territory', orgTypeValue: TERRITORY_ID };
 // Reports that get ORG_SCOPE added on top of their own params. SUS_DBS already
 // carries it. Set ODS_TERRITORY_SCOPE=off to go back to region-only pulls
 // without a deploy.
-const ORG_SCOPED_REPORTS = new Set(['DBS', 'SOS', 'PAYROLL', 'CHANGE_DOWN', 'CANCEL_TENDER', 'SUS_DBS']);
+const ORG_SCOPED_REPORTS = new Set(['DBS', 'SOS', 'PAYROLL', 'CHANGE_DOWN', 'CANCEL_TENDER', 'SUS_DBS', 'FRS']);
 
 const REPORTS = {
   DBS:            '/Reports/Pizza_Hut/Operations/PH_DGIDBS_1',
@@ -34,6 +34,7 @@ const REPORTS = {
   PAYROLL:        '/Reports/Pizza_Hut/Payroll/PH_ForgotToClockOut',
   CHANGE_DOWN:    '/Reports/Pizza_Hut/Operations/PH_ChangeDownReport',
   CANCEL_TENDER:  '/Reports/Pizza_Hut/Operations/PH_Cancels_After_Tender',
+  FRS:            process.env.ODS_FRS_REPORT || '/Reports/Pizza_Hut/Operations/PH_DGIFRS',
   SUS_DBS: {
     uri: '/Reports/Pizza_Hut/Operations/SUS_DBS',
     params: {

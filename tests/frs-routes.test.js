@@ -18,6 +18,7 @@ jest.mock('../services/frs-db');
 jest.mock('../services/parsers/frs-parser', () => ({ parseFrsFile: jest.fn() }));
 jest.mock('../services/parsers/frs-extras-parser', () => ({ parseSpeedFile: jest.fn(), parseRoutinesFile: jest.fn() }));
 jest.mock('../services/rc-db');
+jest.mock('../services/intel-ods', () => ({ pullReport: jest.fn() }));
 
 const db = require('../services/frs-db');
 const rcDb = require('../services/rc-db');
@@ -556,5 +557,43 @@ describe('tracker follow-ups', () => {
     expect(res.body.flags[0].followUpId).toBe('55');
     expect(res.body.can.remind).toBe(true);
     expect(res.body.coachesWaiting).toBe(2);
+  });
+});
+
+describe('POST /pull', () => {
+  const { pullReport } = require('../services/intel-ods');
+  const pull = weekStart => request(app).post('/api/frs/pull').send({ weekStart });
+
+  test('coach A -> 403 and nothing pulled', async () => {
+    const res = await pull(WEEK);
+    expect(res.status).toBe(403);
+    expect(pullReport).not.toHaveBeenCalled();
+    expect(db.savePullAttempt).not.toHaveBeenCalled();
+  });
+
+  test('a failed pull -> 502 with its error, and only the attempt is written', async () => {
+    mockUser = regionX;
+    pullReport.mockResolvedValue({ success: false, error: 'Exec failed 400' });
+    const res = await pull(WEEK);
+    expect(res.status).toBe(502);
+    expect(res.body.error).toBe('Exec failed 400');
+    expect(db.savePullAttempt).toHaveBeenCalledWith({ weekStart: WEEK, ok: false, message: 'Exec failed 400', by: 'regionx' });
+    expect(db.upsertValues).not.toHaveBeenCalled();
+    expect(db.saveWeekLoad).not.toHaveBeenCalled();
+  });
+
+  test('a week that has not ended -> 400 and nothing pulled', async () => {
+    mockUser = regionX;
+    const res = await pull('2030-12-17');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('That week has not ended');
+    expect(pullReport).not.toHaveBeenCalled();
+  });
+
+  test('GET /week carries lastPull for a reviewer only', async () => {
+    db.lastPullAttempt.mockResolvedValue({ ok: false, message: 'Exec failed 400', at: '2026-12-29T14:00:00.000Z' });
+    expect((await request(app).get(`/api/frs/week/${WEEK}`)).body.lastPull).toBeUndefined();
+    mockUser = regionX;
+    expect((await request(app).get(`/api/frs/week/${WEEK}`)).body.lastPull).toEqual({ ok: false, message: 'Exec failed 400', at: '2026-12-29T14:00:00.000Z' });
   });
 });

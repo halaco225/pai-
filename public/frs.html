@@ -143,6 +143,7 @@
         <div>
           <label for="upFrs">FRS report</label>
           <input type="file" id="upFrs" data-kind="frs" accept=".xlsx,.xls,.csv" />
+          <button class="btn btn-secondary" id="pullBtn" type="button">Pull from One Data Source</button>
         </div>
         <div>
           <label for="upSpeed">Speed report</label>
@@ -367,6 +368,11 @@
     const loads = i >= 0 ? weeks[i].loads : [];
     $('loadNotes').replaceChildren(...loads.map(l =>
       el('li', null, `${l.kind}: ${l.fileName || 'no file name'}, by ${l.loadedBy}, ${fmtDate(l.loadedAt)}`)));
+    // Only uploaders get lastPull. A later FRS load means the failure has been dealt with.
+    const lp = data && data.lastPull;
+    if (lp && !lp.ok && !loads.some(l => l.kind === 'frs' && new Date(l.loadedAt) > new Date(lp.at))) {
+      $('loadNotes').append(el('li', { textContent: `Automatic pull failed ${fmtDate(lp.at)}: ${lp.message}. Upload the file instead.` }));
+    }
   }
 
   // Columns per block: the server's metric order, then any key in the data the
@@ -602,6 +608,38 @@
   }
 
   // ── Upload ────────────────────────────────────────────────────────────────
+  function loadedLines(r) {
+    const lines = [el('p', null, `${r.storeCount} stores loaded, ${r.flagged} flagged, ${r.removed} removed`)];
+    if (r.unknownHeaders.length) lines.push(el('p', null, 'Columns not in the standard list: ' + r.unknownHeaders.map(u => u.header).join(', ')));
+    if (r.unassigned.length) lines.push(el('p', null, 'Stores with no coach assigned: ' + r.unassigned.join(', ')));
+    return lines;
+  }
+
+  // The report server is polled for up to 5 minutes, so the button says so while it waits.
+  async function pullFrs() {
+    const ws = $('upWeek').value;
+    const btn = $('pullBtn');
+    const note = $('uploadNote');
+    showError('');
+    note.replaceChildren(el('p', null, 'Pulling the FRS from One Data Source. This can take a few minutes.'));
+    btn.disabled = true;
+    btn.textContent = 'Pulling…';
+    let err = null;
+    try {
+      note.replaceChildren(...loadedLines(await send('POST', '/pull', { weekStart: ws })));
+    } catch (e) {
+      note.replaceChildren();
+      err = e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Pull from One Data Source';
+    }
+    // Either way, re-read the week: a failure shows its line under the load notes.
+    await loadWeeks();
+    await selectWeek(ws);
+    if (err) showError(err);
+  }
+
   async function uploadFile(input) {
     const file = input.files[0];
     if (!file) return;
@@ -615,11 +653,7 @@
     note.replaceChildren(el('p', null, `Loading ${file.name}…`));
     input.disabled = true;
     try {
-      const r = await api('/upload', { method: 'POST', body: fd });
-      const lines = [el('p', null, `${r.storeCount} stores loaded, ${r.flagged} flagged, ${r.removed} removed`)];
-      if (r.unknownHeaders.length) lines.push(el('p', null, 'Columns not in the standard list: ' + r.unknownHeaders.map(u => u.header).join(', ')));
-      if (r.unassigned.length) lines.push(el('p', null, 'Stores with no coach assigned: ' + r.unassigned.join(', ')));
-      note.replaceChildren(...lines);
+      note.replaceChildren(...loadedLines(await api('/upload', { method: 'POST', body: fd })));
       await loadWeeks();
       await selectWeek(ws);
     } catch (e) {
@@ -678,6 +712,7 @@
   $('viewSheet').addEventListener('click', () => { view = 'sheet'; render(); });
   $('viewOpen').addEventListener('click', () => { view = 'open'; render(); });
   for (const id of ['upFrs', 'upSpeed', 'upHutbot']) $(id).addEventListener('change', e => uploadFile(e.target));
+  $('pullBtn').addEventListener('click', pullFrs);
   $('colAdd').addEventListener('click', addColumn);
   $('remindBtn').addEventListener('click', remindCoaches);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel) closePanel(); });

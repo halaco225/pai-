@@ -11,9 +11,9 @@ beforeEach(() => {
   getPool.mockReturnValue({ query: q });
 });
 
-test('initFrsDB creates the six tables and seeds without resetting thresholds', async () => {
+test('initFrsDB creates the seven tables and seeds without resetting thresholds', async () => {
   await frs.initFrsDB();
-  for (const t of ['frs_week_loads', 'frs_values', 'frs_metrics', 'frs_flags', 'frs_comments', 'frs_reminders']) {
+  for (const t of ['frs_week_loads', 'frs_values', 'frs_metrics', 'frs_flags', 'frs_comments', 'frs_reminders', 'frs_pull_attempts']) {
     expect(sqls().some(s => s.includes(`CREATE TABLE IF NOT EXISTS ${t}`))).toBe(true);
   }
   expect(sqls()).toContain('ALTER TABLE frs_flags ADD COLUMN IF NOT EXISTS follow_up_id TEXT');
