@@ -33,6 +33,13 @@ async function initLaborDB() {
   // Phase 3: the plan as it stood when it went out, and a typed actual.
   for (const c of ['frozen_at TIMESTAMPTZ', 'frozen_forecast NUMERIC', 'frozen_daas_pct NUMERIC', 'frozen_sched NUMERIC', 'frozen_target NUMERIC', 'actual_labor NUMERIC', 'actual_by VARCHAR(50)'])
     await p.query(`ALTER TABLE labor_week ADD COLUMN IF NOT EXISTS ${c}`);
+  // What HotSchedules (Fourth) said about a week when it was last asked.
+  await p.query(`CREATE TABLE IF NOT EXISTS labor_hs (
+    week_start DATE NOT NULL, store_id VARCHAR(6) NOT NULL,
+    sales NUMERIC, sched_dollars NUMERIC, act_dollars NUMERIC,
+    pulled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (week_start, store_id)
+  )`);
   await p.query(`CREATE TABLE IF NOT EXISTS labor_contact (
     id SERIAL PRIMARY KEY, store_id VARCHAR(6) NOT NULL,
     kind VARCHAR(5) NOT NULL, address VARCHAR(200) NOT NULL, label VARCHAR(60),
@@ -144,6 +151,15 @@ async function freeze(weekStart, rows) {
     [weekStart, col('storeId'), col('forecast'), col('daasPct'), col('scheduled'), col('target')]);
 }
 
+// Un-approving lets the plan follow HotSchedules and the history again.
+async function thaw(weekStart, storeId) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(
+    `UPDATE labor_week SET frozen_at = NULL, frozen_forecast = NULL, frozen_daas_pct = NULL, frozen_sched = NULL, frozen_target = NULL
+     WHERE week_start = $1 AND store_id = $2`, [weekStart, storeId]);
+}
+
 // A typed actual wins over the HotSchedules figure; null goes back to it.
 async function saveActual(weekStart, storeId, value, by) {
   const p = getPool();
@@ -152,6 +168,30 @@ async function saveActual(weekStart, storeId, value, by) {
     `INSERT INTO labor_week (week_start, store_id, actual_labor, actual_by) VALUES ($1, $2, $3::numeric, $4::varchar)
      ON CONFLICT (week_start, store_id) DO UPDATE SET actual_labor = EXCLUDED.actual_labor, actual_by = EXCLUDED.actual_by`,
     [weekStart, storeId, value, by]);
+}
+
+async function saveHs(weekStart, rows) {
+  const p = getPool();
+  if (!p || !rows.length) return;
+  const col = k => rows.map(r => r[k] ?? null);
+  await p.query(
+    `INSERT INTO labor_hs (week_start, store_id, sales, sched_dollars, act_dollars)
+     SELECT $1::date, s, a, b, c FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::numeric[]) AS u(s, a, b, c)
+     ON CONFLICT (week_start, store_id) DO UPDATE SET
+       sales = EXCLUDED.sales, sched_dollars = EXCLUDED.sched_dollars, act_dollars = EXCLUDED.act_dollars, pulled_at = NOW()`,
+    [weekStart, col('storeId'), col('sales'), col('sched'), col('actual')]);
+}
+
+// Keyed "store|week", like the period rows.
+async function getHs(fromWeek, toWeek) {
+  const p = getPool();
+  if (!p) return {};
+  const { rows } = await p.query(
+    `SELECT store_id, ${D('week_start')} AS week_start, sales, sched_dollars, act_dollars, pulled_at FROM labor_hs
+     WHERE week_start BETWEEN $1 AND $2`, [fromWeek, toWeek]);
+  const out = {};
+  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = { sales: num(r.sales), sched: num(r.sched_dollars), actual: num(r.act_dollars), pulledAt: r.pulled_at };
+  return out;
 }
 
 // Typed actuals and the forecast each plan went out with, across a run of weeks.
@@ -294,6 +334,6 @@ async function reachedBefore(addresses) {
 module.exports = {
   getContacts, getContact, addContact, removeContact, markOptedOut, logSend, getLastSends, reachedBefore,
   initLaborDB, savePlan, getPlan, getPlanPeriods, saveSettings, getSettings, latestSettings,
-  freeze, saveActual, getPeriodRows, getDailyLabor,
+  freeze, thaw, saveActual, getPeriodRows, getDailyLabor, saveHs, getHs,
   getWeekRows, saveWeekRow, setApproved, getSalesHistory,
 };

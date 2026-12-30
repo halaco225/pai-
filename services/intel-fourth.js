@@ -222,8 +222,10 @@ function fiscalWeekBounds(dateStr) {
 // last column of Overview Report by Location -- Act Hrs minus Sch Hrs for that
 // one day. Filtering to the fiscal week summed seven days into it and produced
 // -365h where the real figure was +34.
-function weekFilterExpression(projectId, dateStr) {
-  const start = dateStr, end = dateStr;
+// The labor planner asks for a whole week (endStr): there the sum of seven days
+// is exactly what is wanted. Leaving endStr out keeps the single day.
+function weekFilterExpression(projectId, dateStr, endStr) {
+  const start = dateStr, end = endStr || dateStr;
   const attr = `/gdc/md/${projectId}/obj/${FINANCIAL_DAY_ATTR}`;
   const from = dateElementId(start), to = dateElementId(end);
 
@@ -238,12 +240,12 @@ function weekFilterExpression(projectId, dateStr) {
   };
 }
 
-async function executeAndDownload(jar, reportUri, outPath, targetDate) {
+async function executeAndDownload(jar, reportUri, outPath, targetDate, endDate) {
   console.log(`[Fourth] Executing report: ${reportUri}`);
 
   const report_req = { report: reportUri };
   if (targetDate) {
-    const f = weekFilterExpression(PROJECT_ID, targetDate);
+    const f = weekFilterExpression(PROJECT_ID, targetDate, endDate);
     // Filters live under context; GoodData rejects them beside `report`.
     report_req.context = { filters: [f.filter] };
     console.log(`[Fourth] Filtering to fiscal week ${f.start} .. ${f.end}`);
@@ -285,10 +287,10 @@ async function executeAndDownload(jar, reportUri, outPath, targetDate) {
 
 // ── Main export function ───────────────────────────────────────────────────────
 
-async function downloadFourthReport(reportKey, targetDate) {
+async function downloadFourthReport(reportKey, targetDate, endDate) {
   const tmpDir  = '/tmp/uploads';
   fs.mkdirSync(tmpDir, { recursive: true });
-  const outPath = path.join(tmpDir, `intel-fourth-${reportKey.toLowerCase()}-${targetDate}.xlsx`);
+  const outPath = path.join(tmpDir, `intel-fourth-${reportKey.toLowerCase()}-${targetDate}${endDate ? '-to-' + endDate : ''}.xlsx`);
 
   const user = process.env.FOURTH_USER     || '';
   const pass = process.env.FOURTH_PASSWORD || '';
@@ -303,7 +305,7 @@ async function downloadFourthReport(reportKey, targetDate) {
     const failures = [];
     for (const uri of reportUris) {
       try {
-        await executeAndDownload(jar, uri, outPath, targetDate);
+        await executeAndDownload(jar, uri, outPath, targetDate, endDate);
         return { success: true, filePath: outPath };
       } catch (err) {
         console.warn(`[Fourth] ${uri} failed: ${err.message}`);

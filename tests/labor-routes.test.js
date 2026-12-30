@@ -15,6 +15,7 @@ jest.mock('../services/frs-db');
 jest.mock('../services/intel-ods', () => ({ pullReport: jest.fn() }));
 jest.mock('../services/parsers/labor-plan-parser', () => ({ parsePlanFile: jest.fn() }));
 // The wording and the number checks are real; nothing is ever actually sent.
+jest.mock('../services/labor-fourth', () => ({ pullWeek: jest.fn(), configured: jest.fn() }));
 jest.mock('../services/labor-send', () => ({
   ...jest.requireActual('../services/labor-send'), configured: jest.fn(), sendSms: jest.fn(), sendEmail: jest.fn(),
 }));
@@ -24,6 +25,7 @@ const frsDb = require('../services/frs-db');
 const { parsePlanFile } = require('../services/parsers/labor-plan-parser');
 const math = require('../services/labor-math');
 const sender = require('../services/labor-send');
+const fourth = require('../services/labor-fourth');
 
 const app = express();
 app.use(express.json());
@@ -58,6 +60,9 @@ beforeEach(() => {
   db.reachedBefore.mockResolvedValue([]);
   db.getDailyLabor.mockResolvedValue([]);
   db.getPeriodRows.mockResolvedValue({});
+  db.getHs.mockResolvedValue({});
+  require('../routes/labor').forgetPulls();
+  fourth.configured.mockReturnValue(false);
   frsDb.getMetrics.mockResolvedValue([]);
   frsDb.getValues.mockResolvedValue([]);
   sender.configured.mockReturnValue({ sms: true, email: true });
@@ -473,9 +478,99 @@ describe('post check', () => {
   });
 });
 
+describe('HotSchedules', () => {
+  const pulled = (o = {}) => ({ [`010001|${WEEK}`]: { sales: 12345, sched: 2100, actual: null, pulledAt: '2026-12-31T16:30:00Z', ...o } });
+
+  test('the forecast and the schedule a store put in HotSchedules fill themselves in', async () => {
+    db.getHs.mockResolvedValue(pulled());
+    const s = (await get()).body.stores[0];
+    expect(s).toMatchObject({ forecast: 12345, forecastFrom: 'hotschedules', historyForecast: 10000, scheduled: 2100, scheduledFrom: 'hotschedules' });
+    expect(s.target.total).toBeCloseTo(math.target(plan, settings, 12345, 2).total, 6);
+    expect(['ready', 'over']).toContain(s.status);
+  });
+
+  test('a typed number still wins, and no schedule built yet reads as needs schedule', async () => {
+    db.getHs.mockResolvedValue(pulled());
+    db.getWeekRows.mockResolvedValue({ '010001': { forecast: 9000, schedDollars: 1900 } });
+    expect((await get()).body.stores[0]).toMatchObject({ forecast: 9000, scheduled: 1900, scheduledFrom: 'typed', hsScheduled: 2100 });
+    db.getWeekRows.mockResolvedValue({});
+    db.getHs.mockResolvedValue(pulled({ sched: 0 }));
+    expect((await get()).body.stores[0]).toMatchObject({ scheduled: null, status: 'needs_schedule' });
+  });
+
+  test('pull now: saves what came back and answers with the week', async () => {
+    fourth.configured.mockReturnValue(true);
+    fourth.pullWeek.mockResolvedValue({ stores: [{ storeId: '010001', sales: 1, sched: 2, actual: 3 }], weekLabel: 'Wk 2' });
+    const r = await request(app).post(`/api/labor/week/${WEEK}/pull`);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ pulled: 1, reportWeek: 'Wk 2' });
+    expect(db.saveHs).toHaveBeenCalledWith(WEEK, [{ storeId: '010001', sales: 1, sched: 2, actual: 3 }]);
+  });
+
+  test('approving holds the numbers as ticked; un-approving lets them follow again', async () => {
+    db.getHs.mockResolvedValue(pulled());
+    const ok = v => request(app).post(`/api/labor/week/${WEEK}/store/010001/approve`).send({ approved: v });
+    expect((await ok(true)).status).toBe(200);
+    expect(db.freeze).toHaveBeenCalledWith(WEEK, [expect.objectContaining({ storeId: '010001', forecast: 12345, scheduled: 2100 })]);
+    expect((await ok(false)).status).toBe(200);
+    expect(db.thaw).toHaveBeenCalledWith(WEEK, '010001');
+  });
+
+  test('a pull that fails is not retried behind the page, and the page says why', async () => {
+    const week = '2027-01-12';
+    fourth.configured.mockReturnValue(true);
+    fourth.pullWeek.mockRejectedValue(new Error('login refused'));
+    const look = () => request(app).get(`/api/labor/week/${week}`);
+    expect((await look()).body.hs.pulling).toBe(true);
+    await new Promise(r => setImmediate(r));
+    const again = (await look()).body.hs;
+    expect(again).toMatchObject({ pulling: false, error: 'login refused' });
+    expect(fourth.pullWeek).toHaveBeenCalledTimes(1);
+  });
+
+  test('pull now is refused for someone with no stores, and for a week too far off', async () => {
+    fourth.configured.mockReturnValue(true);
+    expect((await request(app).post('/api/labor/week/2027-03-02/pull')).status).toBe(409);
+    process.env.LABOR_REGIONS = 'Region Z';
+    expect((await request(app).post(`/api/labor/week/${WEEK}/pull`)).status).toBe(403);
+    expect(fourth.pullWeek).not.toHaveBeenCalled();
+  });
+
+  test('a failed pull says why and saves nothing; with no login for it, it is not tried', async () => {
+    fourth.configured.mockReturnValue(true);
+    fourth.pullWeek.mockRejectedValue(new Error('more than one row per store'));
+    const r = await request(app).post(`/api/labor/week/${WEEK}/pull`);
+    expect(r.status).toBe(502);
+    expect(r.body.error).toMatch(/more than one row per store/);
+    fourth.configured.mockReturnValue(false);
+    expect((await request(app).post(`/api/labor/week/${WEEK}/pull`)).status).toBe(409);
+    expect(db.saveHs).not.toHaveBeenCalled();
+  });
+
+  test('opening a week with nothing pulled starts one behind the page; a fresh pull does not', async () => {
+    fourth.configured.mockReturnValue(true);
+    fourth.pullWeek.mockResolvedValue({ stores: [], weekLabel: null });
+    expect((await get()).body.hs).toMatchObject({ pulling: true, stale: true });
+    expect(fourth.pullWeek).toHaveBeenCalledTimes(1);
+    await new Promise(r => setImmediate(r));
+    db.getHs.mockResolvedValue(pulled());
+    expect((await get()).body.hs).toMatchObject({ pulling: false, stale: false });
+    expect(fourth.pullWeek).toHaveBeenCalledTimes(1);
+  });
+
+  test('after the week, its own actual labor dollars are used once pulled after it ended', async () => {
+    now.mockReturnValue(Date.parse('2027-01-13T15:00:00Z'));
+    db.getSalesHistory.mockResolvedValue([{ storeId: '010001', weekStart: WEEK, netSales: 12000, of1Pct: 2, crewPct: 20 }]);
+    db.getHs.mockResolvedValue(pulled({ actual: 2222, pulledAt: '2027-01-10T15:00:00Z' }));
+    expect((await get()).body.stores[0].post.labor).toBeNull();
+    db.getHs.mockResolvedValue(pulled({ actual: 2222, pulledAt: '2027-01-12T15:00:00Z' }));
+    expect((await get()).body.stores[0].post).toMatchObject({ labor: 2222, laborSource: 'hotschedules' });
+  });
+});
+
 describe('plan upload', () => {
   const parsed = {
-    rows: [{ year: 2027, period: 1, storeId: '010001' }, { year: 2027, period: 1, storeId: '019999' }],
+    rows: [{ year: 2027, period: 1, storeId: '010001', planWpra: 10000, crewPct: 0.2, hamDollars: 500, offsetDollars: 0, shiftRate: 15 }, { year: 2027, period: 1, storeId: '019999', planWpra: 9000, crewPct: 0.2, hamDollars: 500, offsetDollars: 0, shiftRate: 15 }],
     periods: [{ year: 2027, period: 1, stores: 2 }], storeCount: 2, warnings: [],
   };
   const post = (url, fields = {}, name = 'plan.xlsx') => {
@@ -497,6 +592,11 @@ describe('plan upload', () => {
     const r = await post('/api/labor/plan/preview');
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ storeCount: 2, notInAlignment: 1, missingFromPlan: 1, settings });
+    // Sample rows: only the uploader's own stores, never one outside the alignment.
+    expect(r.body.samples.length).toBeGreaterThan(0);
+    expect(r.body.samples.every(s => ['010001', '010002'].includes(s.storeId))).toBe(true);
+    expect(r.body.samples[0]).toEqual(expect.objectContaining({ storeName: expect.any(String), planWpra: expect.any(Number), crewPct: expect.any(Number) }));
+    expect(JSON.stringify(r.body.samples)).not.toMatch(/rgm|shiftRate/i);
     expect(db.savePlan).not.toHaveBeenCalled();
   });
 

@@ -15,6 +15,7 @@ const { easternDay } = require('../services/frs-pull');
 const { parsePlanFile } = require('../services/parsers/labor-plan-parser');
 const math = require('../services/labor-math');
 const sender = require('../services/labor-send');
+const fourth = require('../services/labor-fourth');
 
 const UPLOAD_DIR = '/tmp/uploads';
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -41,6 +42,36 @@ const pilotRegions = () => (process.env.LABOR_REGIONS ?? 'Harold Lacoste').split
 function inPilot(store) {
   const regions = pilotRegions();
   return !regions.length || regions.includes(String((store && store.region_coach) || '').trim().toLowerCase());
+}
+
+// ── HotSchedules. A pull takes a while, so one runs at a time per week, and the
+// page is never kept waiting for one it did not ask for.
+const pulling = new Map(), attempts = new Map();
+const STALE_MS = 3 * 60 * 60 * 1000, RETRY_MS = 30 * 60 * 1000;
+function hsState(week, hs) {
+  const at = Object.entries(hs).filter(([k]) => k.endsWith('|' + week.weekStart)).map(([, v]) => +new Date(v.pulledAt));
+  const pulledAt = at.length ? new Date(Math.max(...at)).toISOString() : null;
+  // Worth asking about from a week ahead until two weeks after it ends.
+  const inWindow = today() >= shift(week.weekStart, -14) && today() <= shift(week.weekEnd, 14);
+  const afterEnd = pulledAt && easternDay(new Date(pulledAt)) > week.weekEnd;
+  const stale = !pulledAt || (today() > week.weekEnd ? !afterEnd : Date.now() - Date.parse(pulledAt) > STALE_MS);
+  // A pull that just failed is not tried again behind the page for a while: it is the
+  // same login the morning brief uses, and a tab left open would hammer it.
+  const last = attempts.get(week.weekStart);
+  const resting = !!last && Date.now() - last.at < RETRY_MS;
+  return {
+    configured: fourth.configured(), canPull: fourth.configured() && inWindow, pulledAt, stale,
+    pulling: pulling.has(week.weekStart), error: (last && last.error) || null, auto: stale && !resting,
+  };
+}
+function pullHs(week) {
+  if (!pulling.has(week.weekStart)) {
+    pulling.set(week.weekStart, fourth.pullWeek(week)
+      .then(async r => { await db.saveHs(week.weekStart, r.stores); attempts.delete(week.weekStart); return r; },
+        e => { attempts.set(week.weekStart, { at: Date.now(), error: e.message }); throw e; })
+      .finally(() => pulling.delete(week.weekStart)));
+  }
+  return pulling.get(week.weekStart);
 }
 
 // FRS Review can carry a "Labor Checker" column for a period, which coaches used
@@ -88,6 +119,8 @@ async function build(user, week) {
   const periodWeeks = [];
   for (let w = week; started && w && w.year === week.year && w.period === week.period; w = weekFromDate(shift(w.weekStart, -7))) periodWeeks.unshift(w);
   const first = started ? periodWeeks[0].weekStart : null;
+  const hs = await db.getHs(first || week.weekStart, week.weekStart);
+  const hsNow = hsState(week, hs);
   const [actuals, daily, typed] = started ? await Promise.all([
     db.getSalesHistory(ids, first, week.weekStart), db.getDailyLabor(first, week.weekEnd), db.getPeriodRows(first, week.weekStart),
   ]) : [[], [], {}];
@@ -110,21 +143,31 @@ async function build(user, week) {
     const s = math.suggest(weeks, ratio);
     // No history at all: the plan's own weekly sales is the best guess. DaaS has
     // no such fallback, and a target worked out at 0% would be wrong, so it waits.
-    const forecastSuggested = s.weeksUsed ? s.forecast : (p ? p.planWpra : null);
+    // What the store itself forecast and scheduled in HotSchedules comes first; the
+    // FRS average is the fallback, and the plan's weekly sales the last resort.
+    const h = hs[`${id}|${week.weekStart}`] || null;
+    const hsForecast = h && h.sales > 0 ? h.sales : null, hsSched = h && h.sched > 0 ? h.sched : null;
+    const forecastSuggested = hsForecast ?? (s.weeksUsed ? s.forecast : (p ? p.planWpra : null));
     // A frozen plan is shown as it went out, whatever the plan or the history say now.
     const forecast = fz ? fz.forecast : row.forecast ?? forecastSuggested;
     const daasPct = fz ? fz.daasPct : row.daasPct ?? s.daasPct;
-    const scheduled = fz ? fz.scheduled : row.schedDollars ?? null;
+    // A plan frozen before HotSchedules was read can still gain its schedule from there.
+    const scheduled = fz ? fz.scheduled ?? hsSched : row.schedDollars ?? hsSched;
     const t = math.target(p, settings, forecast, daasPct);
     if (t && fz && fz.target != null) t.total = fz.target;
-    if (started && !fz) toFreeze.push({ storeId: id, forecast, daasPct, scheduled, target: t ? t.total : null });
+    // Freezing on a first look waits for HotSchedules, so the snapshot has the schedule in it.
+    if (started && !fz && !(hsNow.canPull && hsNow.auto)) toFreeze.push({ storeId: id, forecast, daasPct, scheduled, target: t ? t.total : null });
     const tally = periodWeeks.map(w => {
-      const k = `${id}|${w.weekStart}`, hs = math.actualLabor(dailyBy.get(k)), typedV = (typed[k] || {}).actualLabor ?? null;
+      const k = `${id}|${w.weekStart}`, typedV = (typed[k] || {}).actualLabor ?? null;
+      // Actual labor dollars from the week's own HotSchedules pull, once it was pulled
+      // after the week ended; before that, the daily summary's seven days.
+      const hw = hs[k], whole = hw && hw.actual > 0 && easternDay(new Date(hw.pulledAt)) > w.weekEnd ? hw.actual : null;
+      const hs7 = math.actualLabor(dailyBy.get(k)), hsx = { days: whole != null ? 7 : hs7.days, dollars: whole ?? hs7.dollars };
       const planned = w.weekStart === week.weekStart ? forecast : (typed[k] || {}).forecast ?? null;
-      const labor = typedV ?? hs.dollars;
+      const labor = typedV ?? hsx.dollars;
       const r = math.post(p, settings, actuals.find(h => h.storeId === id && h.weekStart === w.weekStart), labor)
         || { sales: null, daasPct: null, target: null, labor, diff: null, hit: null };
-      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, forecast: planned, laborSource: typedV != null ? 'typed' : hs.dollars != null ? 'hotschedules' : null, hsLabor: hs.dollars, daysLoaded: hs.days };
+      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, forecast: planned, laborSource: typedV != null ? 'typed' : hsx.dollars != null ? 'hotschedules' : null, hsLabor: hsx.dollars, daysLoaded: hsx.days };
     });
     const done = tally.filter(w => w.diff != null);
     const sum = k => done.reduce((n, w) => n + w[k], 0);
@@ -139,6 +182,8 @@ async function build(user, week) {
     return {
       storeId: id, storeName: a[id].store_name || null, areaCoach: a[id].area_coach || null,
       forecast, forecastSuggested, forecastEdited: row.forecast != null,
+      forecastFrom: hsForecast != null ? 'hotschedules' : s.weeksUsed ? 'history' : 'plan', historyForecast: s.weeksUsed ? s.forecast : null,
+      hsForecast, hsScheduled: hsSched, scheduledFrom: scheduled == null ? null : (fz || row.schedDollars == null) && hsSched != null && scheduled === hsSched ? 'hotschedules' : 'typed',
       daasPct, daasSuggested: s.daasPct, daasEdited: row.daasPct != null,
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
@@ -158,6 +203,7 @@ async function build(user, week) {
   if (started) await fillChecker(week, stores).catch(e => console.error('[LABOR] Labor Checker column not filled:', e.message));
 
   const out = {
+    hs: hsNow,
     week, editable: !started, started, running, weeksLeft, canUpload: access.canUpload(user),
     // Targets can go out until the week is over.
     canSend: today() <= week.weekEnd, channels: sender.configured(),
@@ -187,7 +233,28 @@ router.get('/week/:weekStart?', wrap(async (req, res) => {
   // With no week named: the one that starts next, which is the one being planned.
   const week = req.params.weekStart ? weekOf(req.params.weekStart) : weekFromDate(shift(today(), 7));
   if (!week) return fail(res, 400, 'Not the start of a fiscal week');
-  res.json(await build(req.session.user, week));
+  const out = await build(req.session.user, week);
+  // Keep HotSchedules fresh behind the page: the answer shows on the next look.
+  if (out.hs.canPull && out.hs.auto && !out.hs.pulling && out.stores.length) {
+    pullHs(week).catch(e => console.error('[LABOR] HotSchedules pull failed:', e.message));
+    out.hs.pulling = true;
+  }
+  res.json(out);
+}));
+
+// Ask HotSchedules now and wait for the answer.
+router.post('/week/:weekStart/pull', wrap(async (req, res) => {
+  const week = weekOf(req.params.weekStart);
+  if (!week) return fail(res, 400, 'Not the start of a fiscal week');
+  if (!fourth.configured()) return fail(res, 409, 'HotSchedules is not set up on the server');
+  // Same limits as the pull behind the page: your own stores, and a week near enough to matter.
+  const before = await build(req.session.user, week);
+  if (!before.stores.length) return fail(res, 403, 'No stores are assigned to you');
+  if (!before.hs.canPull) return fail(res, 409, 'That week is too far off to ask HotSchedules about');
+  let r;
+  try { r = await pullHs(week); } catch (e) { return fail(res, 502, 'HotSchedules: ' + e.message); }
+  const out = await build(req.session.user, week);
+  res.json({ pulled: r.stores.length, reportWeek: r.weekLabel, week: out });
 }));
 
 // One store's week, after the scope check every write shares. The plan can change
@@ -229,7 +296,10 @@ router.post('/week/:weekStart/store/:storeId/approve', wrap(async (req, res) => 
   if (approved) {
     const store = (await build(req.session.user, at.week)).stores.find(s => s.storeId === at.storeId);
     if (!store || !['ready', 'over', 'approved', 'sent'].includes(store.status)) return fail(res, 409, 'Enter the scheduled labor first');
-  }
+    // What was ticked is what stays: HotSchedules is read again every few hours and
+    // must not move an approved number. Un-ticking lets it follow again.
+    await db.freeze(at.week.weekStart, [{ storeId: at.storeId, forecast: store.forecast, daasPct: store.daasPct, scheduled: store.scheduled, target: store.target.total }]);
+  } else await db.thaw(at.week.weekStart, at.storeId);
   await db.setApproved(at.week.weekStart, at.storeId, approved ? req.session.user.username : null);
   res.json(await build(req.session.user, at.week));
 }));
@@ -354,9 +424,18 @@ const withPlan = fn => wrap(async (req, res) => {
 });
 
 router.post('/plan/preview', uploader, withPlan(async (req, res, parsed) => {
-  const assigned = new Set(Object.keys(await frsDb.getAssignments()));
+  const a = await frsDb.getAssignments();
+  const assigned = new Set(Object.keys(a));
   const inFile = new Set(parsed.rows.map(r => r.storeId));
+  // Five of the uploader's own stores, from the period being planned if the file has
+  // it (else its last one), so a wrong column shows up as a number that looks wrong.
+  const next = weekFromDate(shift(today(), 7)), last = parsed.periods[parsed.periods.length - 1];
+  const at = next && parsed.periods.some(p => p.year === next.year && p.period === next.period) ? next : last;
+  const mine = access.storesFor(req.session.user, a);
+  const samples = parsed.rows.filter(r => r.year === at.year && r.period === at.period && mine.has(r.storeId)).slice(0, 5)
+    .map(r => ({ storeId: r.storeId, storeName: a[r.storeId].store_name || null, planWpra: r.planWpra, crewPct: r.crewPct, hamDollars: r.hamDollars, offsetDollars: r.offsetDollars }));
   res.json({
+    samplePeriod: { year: at.year, period: at.period }, samples,
     periods: parsed.periods, storeCount: parsed.storeCount, warnings: parsed.warnings,
     notInAlignment: [...inFile].filter(id => !assigned.has(id)).length,
     missingFromPlan: [...assigned].filter(id => !inFile.has(id)).length,
@@ -374,5 +453,8 @@ router.post('/plan', uploader, withPlan(async (req, res, parsed) => {
   for (const p of parsed.periods) await db.saveSettings(p.year, p.period, s);
   res.json({ periods: parsed.periods, storeCount: parsed.storeCount, warnings: parsed.warnings });
 }));
+
+// Tests start each case with no pull in flight and none remembered.
+router.forgetPulls = () => { pulling.clear(); attempts.clear(); };
 
 module.exports = router;

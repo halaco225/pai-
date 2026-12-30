@@ -28,6 +28,12 @@ const fake = (id, exports) => { require.cache[require.resolve(id)] = { id, filen
 fake('../middleware/auth', { requireAuth: (req, res, next) => { req.session = { user }; next(); } });
 fake('../services/frs-db', { getAssignments: async () => assignments, getMetrics: async () => [], getValues: async () => [], upsertValues: async () => {} });
 fake('../services/frs-pull', { easternDay: d => d.toISOString().slice(0, 10) });
+// HotSchedules stand-in: five stores have a forecast, three have built a schedule.
+const hsRows = {};
+fake('../services/labor-fourth', {
+  configured: () => true,
+  pullWeek: async () => ({ weekLabel: 'demo', stores: stores.slice(0, 5).map(([id, , , sales], i) => ({ storeId: id, sales: Math.round(sales * 1.03), sched: i < 3 ? Math.round(sales * 0.19) : 0, actual: null })) }),
+});
 // The demo never sends anything: the senders are stand-ins that only log.
 const realSend = require('../services/labor-send');
 fake('../services/labor-send', {
@@ -59,6 +65,9 @@ fake('../services/labor-db', {
     }
     return out;
   },
+  thaw: async (w, id) => { const r = (weeks[w] || {})[id]; if (r) { r.frozenAt = null; r.frozen = null; } },
+  saveHs: async (w, rows) => { for (const r of rows) hsRows[`${r.storeId}|${w}`] = { ...r, pulledAt: new Date().toISOString() }; },
+  getHs: async (from, to) => Object.fromEntries(Object.entries(hsRows).filter(([k]) => { const w = k.split('|')[1]; return w >= from && w <= to; })),
   getPlan: async () => plan,
   getSettings: async () => settings,
   latestSettings: async () => settings,

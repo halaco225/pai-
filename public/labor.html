@@ -133,6 +133,7 @@
         </div>
         <span class="spacer"></span>
         <button class="btn btn-secondary" id="planBtn" hidden>Upload labor plan</button>
+        <button class="btn btn-secondary" id="pullBtn" hidden>Pull from HotSchedules</button>
         <button class="btn btn-primary" id="sendBtn" hidden>Send targets</button>
       </div>
       <div id="notes"></div>
@@ -178,7 +179,7 @@
 </dialog>
 
 <script>
-  let data = null;      // GET /week, the week on screen
+  let data = null, recheck = null;      // GET /week, the week on screen
   let open = null;      // storeId of the open panel
   let wanted = 0;       // the latest request; an older answer is dropped
 
@@ -262,7 +263,7 @@
         save(s.storeId, { [key]: v });
       },
     });
-    const reset = edited && data.editable && key !== 'scheduled' && el('button', {
+    const reset = edited && data.editable && el('button', {
       class: 'reset', title: 'Put the suggested number back', 'aria-label': `Reset ${label} for ${s.storeName || s.storeId}`,
       onclick: e => { e.stopPropagation(); save(s.storeId, { [key]: null }); },
     }, '↺');
@@ -353,7 +354,8 @@
       el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
       el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? money(t.total) : '—'), el('span', { class: 'sub' }, t ? pct(t.total, s.forecast) : ''))),
-      el('td', { 'data-l': 'Scheduled' }, el('span', null, field(s, 'scheduled', s.scheduled, false, 'scheduled labor'))),
+      el('td', { 'data-l': 'Scheduled' }, el('span', null, field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
+        s.scheduledFrom === 'hotschedules' ? el('span', { class: 'sub' }, 'from HotSchedules') : null)),
       el('td', { 'data-l': 'vs target' }, vsPill(s)),
       el('td', { 'data-l': 'Approved' }, el('input', {
         type: 'checkbox', checked: s.status === 'approved' || s.status === 'sent', 'aria-label': `Approve ${s.storeName || s.storeId}`,
@@ -380,11 +382,20 @@
     $('prevWeek').disabled = !data.prev; $('nextWeek').disabled = !data.next;
     $('planBtn').hidden = !data.canUpload;
     $('sendBtn').hidden = !data.canSend || !stores.length;
+    $('pullBtn').hidden = !data.hs.canPull || !stores.length;
+    $('pullBtn').disabled = data.hs.pulling; $('pullBtn').textContent = data.hs.pulling ? 'Asking HotSchedules…' : 'Pull from HotSchedules';
+    // A pull started behind the page: look again once it has had time to finish.
+    clearTimeout(recheck);
+    if (data.hs.pulling) recheck = setTimeout(() => load(data.week.weekStart), 30000);
 
     const notes = [];
     if (!data.planLoaded) notes.push(`No labor plan is loaded for P${w.period} ${w.year}, so there are no targets yet. ${data.canUpload ? 'Upload it with the button above.' : 'Your RDO uploads it once a quarter.'}`);
     if (data.started) notes.push('This week has started, so its plan is locked. Each store is checked against the target for the sales it actually did, once FRS has the week.');
     if (!stores.length) notes.push('No stores are assigned to you.');
+    else if (data.hs.pulling) notes.push('Asking HotSchedules for each store\'s forecast and scheduled labor. This page fills in by itself in about half a minute.');
+    else if (data.hs.error) notes.push(`HotSchedules could not be read: ${data.hs.error}. Forecasts are from FRS history and scheduled labor is typed until it can.`);
+    else if (data.hs.pulledAt) notes.push(`Forecast and scheduled labor are from HotSchedules, last read ${when(data.hs.pulledAt)}. Anything you type wins.`);
+    else if (!data.hs.configured) notes.push('HotSchedules is not connected on the server, so forecasts come from FRS history and scheduled labor is typed.');
     $('notes').replaceChildren(...notes.map(n => el('p', { class: 'note' }, n)));
 
     if (data.started) { renderPost(stores); return; }
@@ -436,7 +447,8 @@
     ] : [el('p', { class: 'kv' }, WHY[s.why] || 'No target')];
     const why = [
       ...s.history.map(h => kv(h.label.replace(/W(\d+)$/, ' W$1'), money(h.netSales))),
-      s.weeksUsed ? kv(`${s.weeksUsed}-week average`, money(s.forecastSuggested), true) : kv('No recent FRS weeks', '—'),
+      s.weeksUsed ? kv(`${s.weeksUsed}-week average`, money(s.historyForecast), s.forecastFrom === 'history') : kv('No recent FRS weeks', '—'),
+      s.hsForecast != null ? kv('HotSchedules forecast', money(s.hsForecast), true) : null,
       s.planWeeklySales != null ? kv('Plan weekly sales', money(s.planWeeklySales)) : null,
       s.forecastEdited ? kv('You entered', money(s.forecast)) : null,
       s.daasSuggested != null ? kv('DaaS % (OF1) average', s.daasSuggested.toFixed(1) + '%') : null,
@@ -544,7 +556,13 @@
         el('p', { style: 'margin:0 0 4px' }, `${p.storeCount} stores. ` + years.map(y => `${y}: P${p.periods.filter(x => x.year === y).map(x => x.period).join(', P')}`).join(' · ')),
         p.notInAlignment ? el('p', { style: 'margin:0;color:var(--text-secondary)' }, `${p.notInAlignment} stores in the file are not in P.AI's alignment and will not show for anyone.`) : null,
         p.missingFromPlan ? el('p', { style: 'margin:0;color:var(--warning)' }, `${p.missingFromPlan} stores in P.AI are not in this file and will have no target.`) : null,
-        ...p.warnings.slice(0, 5).map(w => el('p', { style: 'margin:0;color:var(--warning)' }, w)));
+        ...p.warnings.slice(0, 5).map(w => el('p', { style: 'margin:0;color:var(--warning)' }, w)),
+        ...(p.samples && p.samples.length ? [
+          el('p', { style: 'margin:10px 0 4px;color:var(--text-secondary)' }, `A few of your stores as the file reads for P${p.samplePeriod.period} ${p.samplePeriod.year}. If these look wrong, do not save.`),
+          el('table', { style: 'font-size:12px' },
+            el('tr', null, ['Store', 'Plan weekly sales', 'Crew %', 'HAM $', 'Offset $'].map(h => el('th', null, h))),
+            p.samples.map(s => el('tr', null, el('td', null, s.storeName || s.storeId), el('td', null, money(s.planWpra)),
+              el('td', null, ((s.crewPct <= 1 ? s.crewPct * 100 : s.crewPct)).toFixed(1) + '%'), el('td', null, money(s.hamDollars)), el('td', null, money(s.offsetDollars)))))] : []));
       for (const [k, id] of Object.entries(NUMS)) $(id).value = p.settings ? p.settings[k] : '';
       $('planNums').hidden = false; $('planSave').disabled = false;
     } catch (e) { $('planPreview').replaceChildren(); planError(e.message); }
@@ -583,6 +601,11 @@
   $('nextWeek').addEventListener('click', () => data && data.next && load(data.next));
   $('planBtn').addEventListener('click', openPlan);
   $('sendBtn').addEventListener('click', openSend);
+  $('pullBtn').addEventListener('click', async () => {
+    $('pullBtn').disabled = true; $('pullBtn').textContent = 'Asking HotSchedules…'; showError('');
+    try { data = (await send('POST', `/week/${data.week.weekStart}/pull`, {})).week; } catch (e) { showError(e.message); }
+    render();
+  });
   $('sendGo').addEventListener('click', doSend);
   $('sendCancel').addEventListener('click', () => $('sendDlg').close());
   $('planFile').addEventListener('change', previewPlan);

@@ -247,4 +247,4 @@ async function processFourthLabor(filePath, targetDate) {
   return { success: true, storesProcessed: ayvazStores, flagsWritten };
 }
 
-module.exports = { processFourthLabor, parseFourthLaborFile };
+module.exports = { processFourthLabor, parseFourthLaborFile, detectColumns, parseLocation, num };
