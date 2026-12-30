@@ -14,6 +14,7 @@ const { normStoreId, weekFromDate } = require('../services/frs-week');
 const { easternDay } = require('../services/frs-pull');
 const { parsePlanFile } = require('../services/parsers/labor-plan-parser');
 const math = require('../services/labor-math');
+const sender = require('../services/labor-send');
 
 const UPLOAD_DIR = '/tmp/uploads';
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -46,10 +47,12 @@ function inPilot(store) {
 async function build(user, week) {
   const a = await frsDb.getAssignments();
   const ids = [...access.storesFor(user, a)].filter(id => inPilot(a[id])).sort();
-  const [plan, settings, saved, hist] = await Promise.all([
+  const [plan, settings, saved, contacts, sends, hist] = await Promise.all([
     db.getPlan(week.year, week.period),
     db.getSettings(week.year, week.period),
     db.getWeekRows(week.weekStart),
+    db.getContacts(ids),
+    db.getLastSends(week.weekStart),
     // Four weeks ending two back: the week before this one is still running while
     // coaches plan, so using it would move the suggestion after targets go out.
     db.getSalesHistory(ids, shift(week.weekStart, -35), shift(week.weekStart, -14)),
@@ -73,6 +76,10 @@ async function build(user, week) {
     const daasPct = row.daasPct ?? s.daasPct;
     const scheduled = row.schedDollars ?? null;
     const t = math.target(p, settings, forecast, daasPct);
+    const sent = sends[id] || null;
+    let status = math.status({ target: t && t.total, scheduled, approvedAt: row.approvedAt });
+    // Sent only counts while what was sent is still what is approved.
+    if (status === 'approved' && sent && new Date(sent.at) >= new Date(row.approvedAt)) status = 'sent';
     const why = t ? null : !p ? 'no_plan' : !settings ? 'no_settings' : !(forecast >= 1) ? 'needs_forecast' : 'needs_daas';
     return {
       storeId: id, storeName: a[id].store_name || null, areaCoach: a[id].area_coach || null,
@@ -82,13 +89,16 @@ async function build(user, week) {
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
       scheduled, target: t, why,
       ladder: t ? math.ladder(p, settings, forecast, daasPct) : [],
-      status: math.status({ target: t && t.total, scheduled, approvedAt: row.approvedAt }),
-      approvedBy: row.approvedBy || null, approvedAt: row.approvedAt || null,
+      status, approvedBy: row.approvedBy || null, approvedAt: row.approvedAt || null,
+      sentAt: sent ? sent.at : null,
+      contacts: contacts.filter(c => c.storeId === id).map(({ id: cid, kind, address, label, optedOut }) => ({ id: cid, kind, address, label, optedOut })),
     };
   });
 
   const out = {
     week, editable: editable(week), canUpload: access.canUpload(user),
+    // Targets can go out until the week is over.
+    canSend: today() <= week.weekEnd, channels: sender.configured(),
     prev: (weekFromDate(shift(week.weekStart, -7)) || {}).weekStart || null,
     next: (weekFromDate(shift(week.weekStart, 7)) || {}).weekStart || null,
     planLoaded: Object.keys(plan).length > 0 && !!settings, stores,
@@ -97,11 +107,12 @@ async function build(user, week) {
     const by = new Map();
     for (const s of stores) {
       const k = s.areaCoach || 'No area coach';
-      if (!by.has(k)) by.set(k, { coach: k, stores: 0, needsSchedule: 0, notApproved: 0 });
+      if (!by.has(k)) by.set(k, { coach: k, stores: 0, needsSchedule: 0, notApproved: 0, notSent: 0 });
       const c = by.get(k);
       c.stores++;
       if (s.scheduled == null) c.needsSchedule++;
-      if (s.status !== 'approved') c.notApproved++;
+      if (!['approved', 'sent'].includes(s.status)) c.notApproved++;
+      if (s.status !== 'sent') c.notSent++;
     }
     out.notDone = [...by.values()].sort((x, y) => x.coach.localeCompare(y.coach));
   }
@@ -154,10 +165,97 @@ router.post('/week/:weekStart/store/:storeId/approve', wrap(async (req, res) => 
   if (typeof approved !== 'boolean') return fail(res, 400, 'approved must be true or false');
   if (approved) {
     const store = (await build(req.session.user, at.week)).stores.find(s => s.storeId === at.storeId);
-    if (!store || !['ready', 'over', 'approved'].includes(store.status)) return fail(res, 409, 'Enter the scheduled labor first');
+    if (!store || !['ready', 'over', 'approved', 'sent'].includes(store.status)) return fail(res, 409, 'Enter the scheduled labor first');
   }
   await db.setApproved(at.week.weekStart, at.storeId, approved ? req.session.user.username : null);
   res.json(await build(req.session.user, at.week));
+}));
+
+// ── Contacts. A store's phone numbers and email addresses, saved once.
+const inScope = async (user, storeId) => {
+  const a = await frsDb.getAssignments();
+  return !!storeId && access.canComment(user, storeId, a) && inPilot(a[storeId]);
+};
+
+router.post('/contact', wrap(async (req, res) => {
+  const b = req.body || {};
+  const storeId = normStoreId(b.storeId);
+  if (!(await inScope(req.session.user, storeId))) return fail(res, 403, 'Not one of your stores');
+  if (!['sms', 'email'].includes(b.kind)) return fail(res, 400, 'Choose text or email');
+  const address = b.kind === 'sms' ? sender.normPhone(b.address) : sender.normEmail(b.address);
+  if (!address) return fail(res, 400, b.kind === 'sms' ? 'Enter a 10-digit US phone number' : 'Enter an email address');
+  if (b.label != null && (typeof b.label !== 'string' || b.label.length > 60)) return fail(res, 400, 'Label is too long');
+  await db.addContact({ storeId, kind: b.kind, address, label: (b.label || '').trim() || null, by: req.session.user.username });
+  res.json({ ok: true });
+}));
+
+router.delete('/contact/:id', wrap(async (req, res) => {
+  const id = /^\d{1,9}$/.test(req.params.id) ? +req.params.id : null;
+  const c = id && await db.getContact(id);
+  // Same answer whether it is missing or someone else's: an id says nothing about a store.
+  if (!c || !(await inScope(req.session.user, c.storeId))) return fail(res, 403, 'Not one of your stores');
+  await db.removeContact(id);
+  res.json({ ok: true });
+}));
+
+// ── Sending targets. One message per approved store, to every saved contact.
+const dayText = ymd => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+// What would go out, store by store, and why a store is held back.
+async function outbox(user, week) {
+  const data = await build(user, week);
+  const texted = new Set(await db.reachedBefore(data.stores.flatMap(s => s.contacts.filter(c => c.kind === 'sms').map(c => c.address))));
+  return data.stores.map(s => {
+    const to = s.contacts.filter(c => !c.optedOut && data.channels[c.kind]);
+    const held = !['approved', 'sent'].includes(s.status) ? 'Not approved yet'
+      : !s.contacts.length ? 'No contact saved'
+      : !to.length ? 'No contact can be reached' : null;
+    const at = d => s.ladder.find(r => r.sales === s.forecast + d);
+    const text = first => (s.target ? sender.message({
+      storeName: s.storeName || s.storeId, label: `P${week.period} W${week.week}`, range: `${dayText(week.weekStart)}-${dayText(week.weekEnd)}`,
+      forecast: s.forecast, target: s.target.total, up: at(1000), down: at(-1000),
+      sender: String(user.name || '').split(' ')[0], first,
+    }) : null);
+    return {
+      storeId: s.storeId, storeName: s.storeName, held, alreadySent: s.status === 'sent', body: text(false),
+      stopLine: to.some(c => c.kind === 'sms' && !texted.has(c.address)),
+      to: to.map(c => ({ ...c, body: text(c.kind === 'sms' && !texted.has(c.address)) })),
+    };
+  });
+}
+
+router.get('/week/:weekStart/send', wrap(async (req, res) => {
+  const week = weekOf(req.params.weekStart);
+  if (!week) return fail(res, 400, 'Not the start of a fiscal week');
+  const box = await outbox(req.session.user, week);
+  res.json({ channels: sender.configured(), stores: box.map(({ to, ...s }) => ({ ...s, to: to.map(({ id, kind, address, label }) => ({ id, kind, address, label })) })) });
+}));
+
+router.post('/week/:weekStart/send', wrap(async (req, res) => {
+  const week = weekOf(req.params.weekStart);
+  if (!week) return fail(res, 400, 'Not the start of a fiscal week');
+  if (today() > week.weekEnd) return fail(res, 409, 'That week is over');
+  const want = (req.body || {}).storeIds;
+  if (!Array.isArray(want) || !want.length || want.length > 500) return fail(res, 400, 'Choose at least one store');
+  const ids = new Set(want.map(normStoreId));
+  // The outbox is built from this user's scope, so a store they cannot see is simply not in it.
+  const box = (await outbox(req.session.user, week)).filter(s => ids.has(s.storeId) && !s.held);
+  const results = [];
+  for (const s of box) {
+    for (const c of s.to) {
+      let ok = true, error = null;
+      try {
+        if (c.kind === 'sms') await sender.sendSms(c.address, c.body);
+        else await sender.sendEmail(c.address, `${s.storeName || s.storeId} labor target, P${week.period} W${week.week}`, c.body);
+      } catch (e) {
+        ok = false; error = e.message;
+        if (e.optedOut) await db.markOptedOut(c.id);
+      }
+      await db.logSend({ weekStart: week.weekStart, storeId: s.storeId, kind: c.kind, address: c.address, body: c.body, ok, error, by: req.session.user.username });
+      results.push({ storeId: s.storeId, kind: c.kind, address: c.address, ok, error });
+    }
+  }
+  res.json({ results, week: await build(req.session.user, week) });
 }));
 
 // ── Plan upload. Permission first, so a refused upload never lands on disk.

@@ -28,7 +28,24 @@ const fake = (id, exports) => { require.cache[require.resolve(id)] = { id, filen
 fake('../middleware/auth', { requireAuth: (req, res, next) => { req.session = { user }; next(); } });
 fake('../services/frs-db', { getAssignments: async () => assignments });
 fake('../services/frs-pull', { easternDay: d => d.toISOString().slice(0, 10) });
+// The demo never sends anything: the senders are stand-ins that only log.
+const realSend = require('../services/labor-send');
+fake('../services/labor-send', {
+  ...realSend, configured: () => ({ sms: true, email: true }),
+  sendSms: async (to, body) => console.log('[demo text]', to, body),
+  sendEmail: async (to, subject) => console.log('[demo email]', to, subject),
+});
+let contacts = [{ id: 1, storeId: '010001', kind: 'sms', address: '+15552010101', label: 'RGM', optedOut: false }], nextId = 2;
+const sends = [];
 fake('../services/labor-db', {
+  getContacts: async ids => contacts.filter(c => ids.includes(c.storeId)),
+  getContact: async id => contacts.find(c => c.id === id) || null,
+  addContact: async c => { if (!contacts.some(x => x.storeId === c.storeId && x.address === c.address)) contacts.push({ id: nextId++, optedOut: false, ...c }); },
+  removeContact: async id => { contacts = contacts.filter(c => c.id !== id); },
+  markOptedOut: async () => {},
+  logSend: async s => { sends.push({ ...s, at: new Date().toISOString() }); },
+  getLastSends: async w => Object.fromEntries(sends.filter(s => s.weekStart === w && s.ok).map(s => [s.storeId, { at: s.at, by: s.by }])),
+  reachedBefore: async a => [...new Set(sends.filter(s => s.ok && a.includes(s.address)).map(s => s.address))],
   getPlan: async () => plan,
   getSettings: async () => settings,
   latestSettings: async () => settings,

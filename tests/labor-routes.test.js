@@ -14,11 +14,16 @@ jest.mock('../services/labor-db');
 jest.mock('../services/frs-db');
 jest.mock('../services/intel-ods', () => ({ pullReport: jest.fn() }));
 jest.mock('../services/parsers/labor-plan-parser', () => ({ parsePlanFile: jest.fn() }));
+// The wording and the number checks are real; nothing is ever actually sent.
+jest.mock('../services/labor-send', () => ({
+  ...jest.requireActual('../services/labor-send'), configured: jest.fn(), sendSms: jest.fn(), sendEmail: jest.fn(),
+}));
 
 const db = require('../services/labor-db');
 const frsDb = require('../services/frs-db');
 const { parsePlanFile } = require('../services/parsers/labor-plan-parser');
 const math = require('../services/labor-math');
+const sender = require('../services/labor-send');
 
 const app = express();
 app.use(express.json());
@@ -48,6 +53,10 @@ beforeEach(() => {
   db.getWeekRows.mockResolvedValue({});
   db.getSalesHistory.mockResolvedValue([...hist('010001', 4), ...hist('010002', 4)]);
   db.latestSettings.mockResolvedValue(settings);
+  db.getContacts.mockResolvedValue([]);
+  db.getLastSends.mockResolvedValue({});
+  db.reachedBefore.mockResolvedValue([]);
+  sender.configured.mockReturnValue({ sms: true, email: true });
 });
 afterEach(() => now.mockRestore());
 
@@ -167,8 +176,8 @@ test('a reviewer sees every store and who is not done', async () => {
   expect(r.body.stores).toHaveLength(2);
   expect(r.body.canUpload).toBe(true);
   expect(r.body.notDone).toEqual([
-    { coach: 'Coach A', stores: 1, needsSchedule: 0, notApproved: 0 },
-    { coach: 'Coach B', stores: 1, needsSchedule: 1, notApproved: 1 },
+    { coach: 'Coach A', stores: 1, needsSchedule: 0, notApproved: 0, notSent: 1 },
+    { coach: 'Coach B', stores: 1, needsSchedule: 1, notApproved: 1, notSent: 1 },
   ]);
 });
 
@@ -184,6 +193,127 @@ test('while Labor is being tried in one region, other regions see no stores and 
 test('RGM pay appears nowhere in what the page is sent', async () => {
   mockUser = rdo;
   expect(JSON.stringify((await get()).body)).not.toMatch(/rgm/i);
+});
+
+describe('contacts', () => {
+  const add = body => request(app).post('/api/labor/contact').send(body);
+
+  test('a phone number is saved in one form, however it was typed', async () => {
+    expect((await add({ storeId: '10001', kind: 'sms', address: '(555) 201-0101', label: ' RGM ' })).status).toBe(200);
+    expect(db.addContact).toHaveBeenCalledWith({ storeId: '010001', kind: 'sms', address: '+15552010101', label: 'RGM', by: 'coacha' });
+  });
+
+  test('bad numbers, bad emails and other kinds are refused', async () => {
+    for (const body of [
+      { storeId: '010001', kind: 'sms', address: '555-0101' }, { storeId: '010001', kind: 'sms', address: '+44 20 7946 0958' },
+      { storeId: '010001', kind: 'email', address: 'not an email' }, { storeId: '010001', kind: 'fax', address: '5552010101' },
+      { storeId: '010001', kind: 'email', address: 'a@b.co', label: 'x'.repeat(61) },
+    ]) expect((await add(body)).status).toBe(400);
+    expect(db.addContact).not.toHaveBeenCalled();
+  });
+
+  test('a coach cannot add to, or remove from, a store that is not theirs', async () => {
+    expect((await add({ storeId: '010002', kind: 'email', address: 'a@b.co' })).status).toBe(403);
+    db.getContact.mockResolvedValue({ id: 7, storeId: '010002' });
+    expect((await request(app).delete('/api/labor/contact/7')).status).toBe(403);
+    db.getContact.mockResolvedValue(null);
+    expect((await request(app).delete('/api/labor/contact/8')).status).toBe(403);
+    expect((await request(app).delete('/api/labor/contact/abc')).status).toBe(403);
+    expect(db.addContact).not.toHaveBeenCalled();
+    expect(db.removeContact).not.toHaveBeenCalled();
+  });
+
+  test('removing their own', async () => {
+    db.getContact.mockResolvedValue({ id: 7, storeId: '010001' });
+    expect((await request(app).delete('/api/labor/contact/7')).status).toBe(200);
+    expect(db.removeContact).toHaveBeenCalledWith(7);
+  });
+});
+
+describe('sending targets', () => {
+  const approved = { '010001': { schedDollars: 2000, approvedAt: '2026-12-31T00:00:00Z', approvedBy: 'coacha' } };
+  const phone = { id: 1, storeId: '010001', kind: 'sms', address: '+15552010101', label: 'RGM', optedOut: false };
+  const mail = { id: 2, storeId: '010001', kind: 'email', address: 'store@example.com', label: null, optedOut: false };
+  const preview = () => request(app).get(`/api/labor/week/${WEEK}/send`);
+  const sendTo = storeIds => request(app).post(`/api/labor/week/${WEEK}/send`).send({ storeIds });
+  beforeEach(() => {
+    db.getWeekRows.mockResolvedValue(approved);
+    db.getContacts.mockResolvedValue([phone, mail]);
+  });
+
+  test('the preview is the exact message, with the target and both what-ifs', async () => {
+    const s = (await preview()).body.stores[0];
+    const t = x => '$' + Math.round(math.target(plan, settings, x, 2).total).toLocaleString('en-US');
+    expect(s.held).toBeNull();
+    expect(s.body).toBe(`Store One P1 W2 labor (Jan 5-Jan 11): forecast $10,000, hourly labor target ${t(10000)} (${(math.target(plan, settings, 10000, 2).total / 100).toFixed(1)}%). If sales hit $11,000 the target is ${t(11000)}; at $9,000 it is ${t(9000)}. - Coach`);
+    expect(s.to.map(c => c.address)).toEqual(['+15552010101', 'store@example.com']);
+    expect(sender.sendSms).not.toHaveBeenCalled();
+  });
+
+  test('a store is held back until it is approved and has someone to send to', async () => {
+    db.getWeekRows.mockResolvedValue({ '010001': { schedDollars: 2000 } });
+    expect((await preview()).body.stores[0].held).toBe('Not approved yet');
+    db.getWeekRows.mockResolvedValue(approved);
+    db.getContacts.mockResolvedValue([]);
+    expect((await preview()).body.stores[0].held).toBe('No contact saved');
+    db.getContacts.mockResolvedValue([{ ...phone, optedOut: true }]);
+    expect((await preview()).body.stores[0].held).toBe('No contact can be reached');
+    expect((await sendTo(['010001'])).body.results).toEqual([]);
+    expect(sender.sendSms).not.toHaveBeenCalled();
+  });
+
+  test('sending goes to every contact, logs each one, and the first text carries the STOP line', async () => {
+    const r = await sendTo(['010001']);
+    expect(r.status).toBe(200);
+    expect(sender.sendSms).toHaveBeenCalledWith('+15552010101', expect.stringMatching(/- Coach Reply STOP to opt out\.$/));
+    expect(sender.sendEmail).toHaveBeenCalledWith('store@example.com', 'Store One labor target, P1 W2', expect.not.stringContaining('STOP'));
+    expect(db.logSend).toHaveBeenCalledTimes(2);
+    expect(db.logSend).toHaveBeenCalledWith(expect.objectContaining({ weekStart: WEEK, storeId: '010001', kind: 'sms', ok: true, by: 'coacha' }));
+    expect(r.body.results.every(x => x.ok)).toBe(true);
+  });
+
+  test('a number already texted gets no STOP line again', async () => {
+    db.reachedBefore.mockResolvedValue(['+15552010101']);
+    await sendTo(['010001']);
+    expect(sender.sendSms.mock.calls[0][1]).not.toContain('STOP');
+  });
+
+  test('a failed text is logged as failed, and an opted-out number is marked', async () => {
+    sender.sendSms.mockRejectedValue(Object.assign(new Error('This number opted out of texts'), { optedOut: true }));
+    const r = await sendTo(['010001']);
+    expect(r.body.results[0]).toMatchObject({ kind: 'sms', ok: false, error: 'This number opted out of texts' });
+    expect(r.body.results[1].ok).toBe(true);
+    expect(db.markOptedOut).toHaveBeenCalledWith(1);
+    expect(db.logSend).toHaveBeenCalledWith(expect.objectContaining({ kind: 'sms', ok: false }));
+  });
+
+  test('a store outside the sender scope is never sent, even if asked for', async () => {
+    db.getWeekRows.mockResolvedValue({ ...approved, '010002': approved['010001'] });
+    db.getContacts.mockResolvedValue([{ ...phone, storeId: '010002' }]);
+    expect((await sendTo(['010002'])).body.results).toEqual([]);
+    expect(sender.sendSms).not.toHaveBeenCalled();
+  });
+
+  test('a channel the server is not set up for is skipped, not attempted', async () => {
+    sender.configured.mockReturnValue({ sms: false, email: true });
+    await sendTo(['010001']);
+    expect(sender.sendSms).not.toHaveBeenCalled();
+    expect(sender.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test('nothing sends for a week that is over, or with no stores named', async () => {
+    expect((await sendTo([])).status).toBe(400);
+    now.mockReturnValue(Date.parse('2027-01-13T15:00:00Z'));
+    expect((await sendTo(['010001'])).status).toBe(409);
+    expect(sender.sendSms).not.toHaveBeenCalled();
+  });
+
+  test('a store shows as sent only while what was sent is still what is approved', async () => {
+    db.getLastSends.mockResolvedValue({ '010001': { at: '2026-12-31T01:00:00Z', by: 'coacha' } });
+    expect((await get()).body.stores[0].status).toBe('sent');
+    db.getLastSends.mockResolvedValue({ '010001': { at: '2026-12-30T01:00:00Z', by: 'coacha' } });
+    expect((await get()).body.stores[0].status).toBe('approved');
+  });
 });
 
 describe('plan upload', () => {

@@ -30,6 +30,19 @@ async function initLaborDB() {
     updated_by VARCHAR(50), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (week_start, store_id)
   )`);
+  await p.query(`CREATE TABLE IF NOT EXISTS labor_contact (
+    id SERIAL PRIMARY KEY, store_id VARCHAR(6) NOT NULL,
+    kind VARCHAR(5) NOT NULL, address VARCHAR(200) NOT NULL, label VARCHAR(60),
+    opted_out BOOLEAN NOT NULL DEFAULT FALSE,
+    added_by VARCHAR(50) NOT NULL, added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (store_id, kind, address)
+  )`);
+  await p.query(`CREATE TABLE IF NOT EXISTS labor_send (
+    id SERIAL PRIMARY KEY, week_start DATE NOT NULL, store_id VARCHAR(6) NOT NULL,
+    kind VARCHAR(5) NOT NULL, address VARCHAR(200) NOT NULL, body TEXT NOT NULL,
+    ok BOOLEAN NOT NULL, error TEXT, sent_by VARCHAR(50) NOT NULL, sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await p.query(`CREATE INDEX IF NOT EXISTS idx_labor_send_week ON labor_send (week_start, store_id)`);
 }
 
 // One statement, so a failed upload leaves the old plan whole. Stores are
@@ -154,7 +167,75 @@ async function getSalesHistory(storeIds, fromWeek, toWeek) {
   return [...by.values()];
 }
 
+// ── Store contacts and the send log (phase 2).
+const toContact = r => ({ id: r.id, storeId: r.store_id, kind: r.kind, address: r.address, label: r.label, optedOut: r.opted_out });
+
+async function getContacts(storeIds) {
+  const p = getPool();
+  if (!p || !storeIds.length) return [];
+  const { rows } = await p.query(
+    `SELECT id, store_id, kind, address, label, opted_out FROM labor_contact WHERE store_id = ANY($1::text[]) ORDER BY id`, [storeIds]);
+  return rows.map(toContact);
+}
+
+async function getContact(id) {
+  const p = getPool();
+  if (!p) return null;
+  const { rows } = await p.query(`SELECT id, store_id, kind, address, label, opted_out FROM labor_contact WHERE id = $1`, [id]);
+  return rows[0] ? toContact(rows[0]) : null;
+}
+
+// Saving a contact again just renames it; it never clears an opt-out.
+async function addContact({ storeId, kind, address, label, by }) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(
+    `INSERT INTO labor_contact (store_id, kind, address, label, added_by) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (store_id, kind, address) DO UPDATE SET label = EXCLUDED.label`, [storeId, kind, address, label || null, by]);
+}
+
+async function removeContact(id) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(`DELETE FROM labor_contact WHERE id = $1`, [id]);
+}
+
+async function markOptedOut(id) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(`UPDATE labor_contact SET opted_out = TRUE WHERE id = $1`, [id]);
+}
+
+async function logSend({ weekStart, storeId, kind, address, body, ok, error, by }) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(
+    `INSERT INTO labor_send (week_start, store_id, kind, address, body, ok, error, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [weekStart, storeId, kind, address, body, ok, error || null, by]);
+}
+
+// The latest send that went through, per store, for one week.
+async function getLastSends(weekStart) {
+  const p = getPool();
+  if (!p) return {};
+  const { rows } = await p.query(
+    `SELECT DISTINCT ON (store_id) store_id, sent_at, sent_by FROM labor_send
+     WHERE week_start = $1 AND ok ORDER BY store_id, sent_at DESC`, [weekStart]);
+  const out = {};
+  for (const r of rows) out[r.store_id] = { at: r.sent_at, by: r.sent_by };
+  return out;
+}
+
+// Which of these addresses P.AI has already reached, in any week.
+async function reachedBefore(addresses) {
+  const p = getPool();
+  if (!p || !addresses.length) return [];
+  const { rows } = await p.query(`SELECT DISTINCT address FROM labor_send WHERE ok AND address = ANY($1::text[])`, [addresses]);
+  return rows.map(r => r.address);
+}
+
 module.exports = {
+  getContacts, getContact, addContact, removeContact, markOptedOut, logSend, getLastSends, reachedBefore,
   initLaborDB, savePlan, getPlan, getPlanPeriods, saveSettings, getSettings, latestSettings,
   getWeekRows, saveWeekRow, setApproved, getSalesHistory,
 };
