@@ -132,7 +132,6 @@
           <button class="btn btn-ghost" id="nextWeek" aria-label="Next week">›</button>
         </div>
         <span class="spacer"></span>
-        <button class="btn btn-secondary" id="planBtn" hidden>Upload labor plan</button>
         <button class="btn btn-secondary" id="pullBtn" hidden>Pull from HotSchedules</button>
         <button class="btn btn-primary" id="sendBtn" hidden>Send targets</button>
       </div>
@@ -144,28 +143,6 @@
     </div>
   </div>
 </div>
-
-<dialog id="planDlg" aria-labelledby="planTitle">
-  <h2 id="planTitle" style="font-size:16px;margin:0 0 6px">Upload labor plan</h2>
-  <p style="font-size:13px;color:var(--text-secondary);margin:0">The quarterly plan workbook (.xlsx). P.AI keeps each store's plan numbers for each period and nothing else. The file itself is not stored.</p>
-  <label for="planFile">Workbook</label>
-  <input type="file" id="planFile" accept=".xlsx" />
-  <div id="planPreview" style="font-size:13px;margin-top:10px"></div>
-  <div id="planNums" hidden>
-    <p style="font-size:12px;color:var(--text-secondary);margin:12px 0 0">Shift labor numbers from the plan's formula. They are remembered from the last upload.</p>
-    <div class="four">
-      <div><label for="nBase">Base shift hours</label><input type="text" id="nBase" inputmode="decimal" /></div>
-      <div><label for="nThreshold">Sales where hours start to rise ($)</label><input type="text" id="nThreshold" inputmode="decimal" /></div>
-      <div><label for="nStep">Sales per extra hour ($)</label><input type="text" id="nStep" inputmode="decimal" /></div>
-      <div><label for="nSubtract">Hours taken off</label><input type="text" id="nSubtract" inputmode="decimal" /></div>
-    </div>
-  </div>
-  <p id="planErr" role="alert" style="color:var(--danger);font-size:13px;margin:10px 0 0" hidden></p>
-  <div class="dlg-actions">
-    <button class="btn btn-ghost" id="planCancel">Cancel</button>
-    <button class="btn btn-primary" id="planSave" disabled>Save plan</button>
-  </div>
-</dialog>
 
 <dialog id="sendDlg" aria-labelledby="sendTitle" style="max-width:640px">
   <h2 id="sendTitle" style="font-size:16px;margin:0 0 6px">Send targets</h2>
@@ -380,7 +357,6 @@
     $('weekLabel').textContent = `P${w.period} W${w.week}`;
     $('weekRange').textContent = `${day(w.weekStart)} – ${day(w.weekEnd)}`;
     $('prevWeek').disabled = !data.prev; $('nextWeek').disabled = !data.next;
-    $('planBtn').hidden = !data.canUpload;
     $('sendBtn').hidden = !data.canSend || !stores.length;
     $('pullBtn').hidden = !data.hs.canPull || !stores.length;
     $('pullBtn').disabled = data.hs.pulling; $('pullBtn').textContent = data.hs.pulling ? 'Asking HotSchedules…' : 'Pull from HotSchedules';
@@ -389,7 +365,7 @@
     if (data.hs.pulling) recheck = setTimeout(() => load(data.week.weekStart), 30000);
 
     const notes = [];
-    if (!data.planLoaded) notes.push(`No labor plan is loaded for P${w.period} ${w.year}, so there are no targets yet. ${data.canUpload ? 'Upload it with the button above.' : 'Your RDO uploads it once a quarter.'}`);
+    if (!data.planLoaded) notes.push(`No labor plan is loaded for P${w.period} ${w.year}, so there are no targets yet. It is added to P.AI once a quarter.`);
     if (data.started) notes.push('This week has started, so its plan is locked. Each store is checked against the target for the sales it actually did, once FRS has the week.');
     if (!stores.length) notes.push('No stores are assigned to you.');
     else if (data.hs.pulling) notes.push('Asking HotSchedules for each store\'s forecast and scheduled labor. This page fills in by itself in about half a minute.');
@@ -537,51 +513,6 @@
     } catch (e) { sendError(e.message); sendCount(); }
   }
 
-  // ── Plan upload: preview first, save only on the second press.
-  const NUMS = { base: 'nBase', threshold: 'nThreshold', step: 'nStep', subtract: 'nSubtract' };
-  function planError(msg) { $('planErr').textContent = msg; $('planErr').hidden = !msg; }
-  function planForm() { const f = new FormData(); f.append('file', $('planFile').files[0]); return f; }
-  function openPlan() {
-    $('planFile').value = ''; $('planPreview').replaceChildren(); $('planNums').hidden = true; $('planSave').disabled = true;
-    planError(''); $('planDlg').showModal();
-  }
-  async function previewPlan() {
-    planError(''); $('planSave').disabled = true; $('planNums').hidden = true;
-    if (!$('planFile').files[0]) return;
-    $('planPreview').replaceChildren('Reading the workbook…');
-    try {
-      const p = await api('/plan/preview', { method: 'POST', body: planForm() });
-      const years = [...new Set(p.periods.map(x => x.year))];
-      $('planPreview').replaceChildren(
-        el('p', { style: 'margin:0 0 4px' }, `${p.storeCount} stores. ` + years.map(y => `${y}: P${p.periods.filter(x => x.year === y).map(x => x.period).join(', P')}`).join(' · ')),
-        p.notInAlignment ? el('p', { style: 'margin:0;color:var(--text-secondary)' }, `${p.notInAlignment} stores in the file are not in P.AI's alignment and will not show for anyone.`) : null,
-        p.missingFromPlan ? el('p', { style: 'margin:0;color:var(--warning)' }, `${p.missingFromPlan} stores in P.AI are not in this file and will have no target.`) : null,
-        ...p.warnings.slice(0, 5).map(w => el('p', { style: 'margin:0;color:var(--warning)' }, w)),
-        ...(p.samples && p.samples.length ? [
-          el('p', { style: 'margin:10px 0 4px;color:var(--text-secondary)' }, `A few of your stores as the file reads for P${p.samplePeriod.period} ${p.samplePeriod.year}. If these look wrong, do not save.`),
-          el('table', { style: 'font-size:12px' },
-            el('tr', null, ['Store', 'Plan weekly sales', 'Crew %', 'HAM $', 'Offset $'].map(h => el('th', null, h))),
-            p.samples.map(s => el('tr', null, el('td', null, s.storeName || s.storeId), el('td', null, money(s.planWpra)),
-              el('td', null, ((s.crewPct <= 1 ? s.crewPct * 100 : s.crewPct)).toFixed(1) + '%'), el('td', null, money(s.hamDollars)), el('td', null, money(s.offsetDollars)))))] : []));
-      for (const [k, id] of Object.entries(NUMS)) $(id).value = p.settings ? p.settings[k] : '';
-      $('planNums').hidden = false; $('planSave').disabled = false;
-    } catch (e) { $('planPreview').replaceChildren(); planError(e.message); }
-  }
-  async function savePlan() {
-    const f = planForm();
-    for (const [k, id] of Object.entries(NUMS)) {
-      const v = parse($(id).value);
-      if (!(v > 0)) { planError('All four shift numbers are needed, each above zero.'); return; }
-      f.append(k, v);
-    }
-    $('planSave').disabled = true; planError('');
-    try {
-      await api('/plan', { method: 'POST', body: f });
-      $('planDlg').close();
-      await load(data && data.week.weekStart);
-    } catch (e) { planError(e.message); $('planSave').disabled = false; }
-  }
-
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST' });
     window.location.href = '/';
@@ -599,7 +530,6 @@
 
   $('prevWeek').addEventListener('click', () => data && data.prev && load(data.prev));
   $('nextWeek').addEventListener('click', () => data && data.next && load(data.next));
-  $('planBtn').addEventListener('click', openPlan);
   $('sendBtn').addEventListener('click', openSend);
   $('pullBtn').addEventListener('click', async () => {
     $('pullBtn').disabled = true; $('pullBtn').textContent = 'Asking HotSchedules…'; showError('');
@@ -608,9 +538,6 @@
   });
   $('sendGo').addEventListener('click', doSend);
   $('sendCancel').addEventListener('click', () => $('sendDlg').close());
-  $('planFile').addEventListener('change', previewPlan);
-  $('planSave').addEventListener('click', savePlan);
-  $('planCancel').addEventListener('click', () => $('planDlg').close());
   init();
 </script>
 <script src="/js/pai-agent.js" defer></script>

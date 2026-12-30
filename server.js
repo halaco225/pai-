@@ -204,6 +204,8 @@ app.listen(PORT, async () => {
   try {
     await require('./services/labor-db').initLaborDB();
     console.log(`   Labor DB: initialized ✓`);
+    const plans = await require('./services/labor-seed').loadPlans();
+    console.log(`   Labor plan: ${plans.rows} rows from ${plans.files} file(s) ✓`);
   } catch (err) {
     console.log(`   Labor DB: init failed (${err.message})`);
   }

@@ -3,23 +3,15 @@
 // Nothing here reads, stores or returns RGM pay: it cancels out of the target.
 const express = require('express');
 const router = express.Router();
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
 const { requireAuth } = require('../middleware/auth');
 const db = require('../services/labor-db');
 const frsDb = require('../services/frs-db');
 const access = require('../services/frs-access');
 const { normStoreId, weekFromDate } = require('../services/frs-week');
 const { easternDay } = require('../services/frs-pull');
-const { parsePlanFile } = require('../services/parsers/labor-plan-parser');
 const math = require('../services/labor-math');
 const sender = require('../services/labor-send');
 const fourth = require('../services/labor-fourth');
-
-const UPLOAD_DIR = '/tmp/uploads';
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 40 * 1024 * 1024 } });
 
 const DAY = 86400000;
 const shift = (ymd, days) => new Date(Date.parse(ymd) + days * DAY).toISOString().slice(0, 10);
@@ -402,56 +394,6 @@ router.post('/week/:weekStart/send', wrap(async (req, res) => {
   // What a store was told is what it is held to: freeze every plan that got through.
   await db.freeze(week.weekStart, box.filter(s => results.some(r => r.ok && r.storeId === s.storeId)).map(s => s.plan));
   res.json({ results, week: await build(req.session.user, week) });
-}));
-
-// ── Plan upload. Permission first, so a refused upload never lands on disk.
-const uploader = (req, res, next) => {
-  if (!access.canUpload(req.session.user)) return fail(res, 403, 'Only a reviewer can do that');
-  upload.single('file')(req, res, err => (err ? fail(res, 400, err.message) : next()));
-};
-// The file is read, then deleted whatever happened: it holds wage tabs we never keep.
-const withPlan = fn => wrap(async (req, res) => {
-  try {
-    if (!req.file) return fail(res, 400, 'No file provided');
-    if (path.extname(req.file.originalname).toLowerCase() !== '.xlsx') return fail(res, 400, 'Upload the plan as an .xlsx workbook');
-    let parsed;
-    try { parsed = parsePlanFile(req.file.path); } catch (e) { return fail(res, 400, e.message); }
-    if (!parsed.rows.length) return fail(res, 400, 'No stores found in that file');
-    await fn(req, res, parsed);
-  } finally {
-    if (req.file) fs.unlink(req.file.path, () => {});
-  }
-});
-
-router.post('/plan/preview', uploader, withPlan(async (req, res, parsed) => {
-  const a = await frsDb.getAssignments();
-  const assigned = new Set(Object.keys(a));
-  const inFile = new Set(parsed.rows.map(r => r.storeId));
-  // Five of the uploader's own stores, from the period being planned if the file has
-  // it (else its last one), so a wrong column shows up as a number that looks wrong.
-  const next = weekFromDate(shift(today(), 7)), last = parsed.periods[parsed.periods.length - 1];
-  const at = next && parsed.periods.some(p => p.year === next.year && p.period === next.period) ? next : last;
-  const mine = access.storesFor(req.session.user, a);
-  const samples = parsed.rows.filter(r => r.year === at.year && r.period === at.period && mine.has(r.storeId)).slice(0, 5)
-    .map(r => ({ storeId: r.storeId, storeName: a[r.storeId].store_name || null, planWpra: r.planWpra, crewPct: r.crewPct, hamDollars: r.hamDollars, offsetDollars: r.offsetDollars }));
-  res.json({
-    samplePeriod: { year: at.year, period: at.period }, samples,
-    periods: parsed.periods, storeCount: parsed.storeCount, warnings: parsed.warnings,
-    notInAlignment: [...inFile].filter(id => !assigned.has(id)).length,
-    missingFromPlan: [...assigned].filter(id => !inFile.has(id)).length,
-    settings: await db.latestSettings(),
-  });
-}));
-
-router.post('/plan', uploader, withPlan(async (req, res, parsed) => {
-  const s = {};
-  for (const k of ['base', 'threshold', 'step', 'subtract']) {
-    s[k] = Number(req.body[k]);
-    if (!(req.body[k] !== '' && isFinite(s[k]) && s[k] > 0)) return fail(res, 400, 'All four shift numbers are needed, each above zero');
-  }
-  await db.savePlan(parsed.rows, req.session.user.username);
-  for (const p of parsed.periods) await db.saveSettings(p.year, p.period, s);
-  res.json({ periods: parsed.periods, storeCount: parsed.storeCount, warnings: parsed.warnings });
 }));
 
 // Tests start each case with no pull in flight and none remembered.

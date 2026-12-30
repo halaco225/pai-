@@ -1,5 +1,5 @@
 // The labor planner API against mocks only: no database, no workbook. These pin
-// down scope, the "week has started" lock, the no-target cases and the upload rules.
+// down scope, the "week has started" lock, and the no-target cases.
 const express = require('express');
 const request = require('supertest');
 
@@ -13,7 +13,6 @@ jest.mock('../routes/auth', () => ({
 jest.mock('../services/labor-db');
 jest.mock('../services/frs-db');
 jest.mock('../services/intel-ods', () => ({ pullReport: jest.fn() }));
-jest.mock('../services/parsers/labor-plan-parser', () => ({ parsePlanFile: jest.fn() }));
 // The wording and the number checks are real; nothing is ever actually sent.
 jest.mock('../services/labor-fourth', () => ({ pullWeek: jest.fn(), configured: jest.fn() }));
 jest.mock('../services/labor-send', () => ({
@@ -22,7 +21,6 @@ jest.mock('../services/labor-send', () => ({
 
 const db = require('../services/labor-db');
 const frsDb = require('../services/frs-db');
-const { parsePlanFile } = require('../services/parsers/labor-plan-parser');
 const math = require('../services/labor-math');
 const sender = require('../services/labor-send');
 const fourth = require('../services/labor-fourth');
@@ -565,63 +563,5 @@ describe('HotSchedules', () => {
     expect((await get()).body.stores[0].post.labor).toBeNull();
     db.getHs.mockResolvedValue(pulled({ actual: 2222, pulledAt: '2027-01-12T15:00:00Z' }));
     expect((await get()).body.stores[0].post).toMatchObject({ labor: 2222, laborSource: 'hotschedules' });
-  });
-});
-
-describe('plan upload', () => {
-  const parsed = {
-    rows: [{ year: 2027, period: 1, storeId: '010001', planWpra: 10000, crewPct: 0.2, hamDollars: 500, offsetDollars: 0, shiftRate: 15 }, { year: 2027, period: 1, storeId: '019999', planWpra: 9000, crewPct: 0.2, hamDollars: 500, offsetDollars: 0, shiftRate: 15 }],
-    periods: [{ year: 2027, period: 1, stores: 2 }], storeCount: 2, warnings: [],
-  };
-  const post = (url, fields = {}, name = 'plan.xlsx') => {
-    const r = request(app).post(url).attach('file', Buffer.from('x'), name);
-    for (const [k, v] of Object.entries(fields)) r.field(k, v);
-    return r;
-  };
-  const nums = { base: '100', threshold: '6000', step: '500', subtract: '70' };
-
-  test('a coach cannot upload, and the file is never parsed', async () => {
-    expect((await post('/api/labor/plan', nums)).status).toBe(403);
-    expect((await post('/api/labor/plan/preview')).status).toBe(403);
-    expect(parsePlanFile).not.toHaveBeenCalled();
-  });
-
-  test('preview writes nothing and counts the stores that do not line up', async () => {
-    mockUser = rdo;
-    parsePlanFile.mockReturnValue(parsed);
-    const r = await post('/api/labor/plan/preview');
-    expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ storeCount: 2, notInAlignment: 1, missingFromPlan: 1, settings });
-    // Sample rows: only the uploader's own stores, never one outside the alignment.
-    expect(r.body.samples.length).toBeGreaterThan(0);
-    expect(r.body.samples.every(s => ['010001', '010002'].includes(s.storeId))).toBe(true);
-    expect(r.body.samples[0]).toEqual(expect.objectContaining({ storeName: expect.any(String), planWpra: expect.any(Number), crewPct: expect.any(Number) }));
-    expect(JSON.stringify(r.body.samples)).not.toMatch(/rgm|shiftRate/i);
-    expect(db.savePlan).not.toHaveBeenCalled();
-  });
-
-  test('saving stores the plan and the constants for every period in the file', async () => {
-    mockUser = rdo;
-    parsePlanFile.mockReturnValue(parsed);
-    expect((await post('/api/labor/plan', nums)).status).toBe(200);
-    expect(db.savePlan).toHaveBeenCalledWith(parsed.rows, 'rdox');
-    expect(db.saveSettings).toHaveBeenCalledWith(2027, 1, settings);
-  });
-
-  test('a missing or zero constant saves nothing', async () => {
-    mockUser = rdo;
-    parsePlanFile.mockReturnValue(parsed);
-    expect((await post('/api/labor/plan', { ...nums, step: '0' })).status).toBe(400);
-    expect((await post('/api/labor/plan', { base: '100' })).status).toBe(400);
-    expect(db.savePlan).not.toHaveBeenCalled();
-  });
-
-  test('the wrong kind of file, or a workbook the parser rejects, is a 400', async () => {
-    mockUser = rdo;
-    expect((await post('/api/labor/plan', nums, 'plan.csv')).status).toBe(400);
-    parsePlanFile.mockImplementation(() => { throw new Error('No labor plan sheet found'); });
-    const r = await post('/api/labor/plan', nums);
-    expect(r.status).toBe(400);
-    expect(r.body.error).toBe('No labor plan sheet found');
   });
 });
