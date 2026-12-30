@@ -30,6 +30,7 @@
   .lb tr.coach td { background: var(--surface-2); font-weight: 700; color: var(--text-secondary); }
   .lb .sub { display: block; font-size: 11px; color: var(--text-secondary); }
   .lb .big { font-weight: 800; }
+  .lb .big.top { display: block; margin-bottom: 4px; }
   .lb input[type=text] { width: 92px; height: 30px; padding: 0 8px; text-align: right; font: inherit; color: var(--text-primary);
     background: var(--surface-3); border: 1px solid var(--border-light); border-radius: 6px; }
   .lb input[type=text].pct { width: 62px; }
@@ -351,8 +352,9 @@
       el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
       el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? pct(t.total, s.forecast) : '—'), el('span', { class: 'sub' }, t ? money(t.total) : ''))),
-      el('td', { 'data-l': 'Scheduled' }, el('span', null, field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
-        s.scheduled != null && t ? el('span', { class: 'sub' }, pct(s.scheduled, s.forecast)) : null,
+      el('td', { 'data-l': 'Scheduled' }, el('span', null,
+        s.scheduled != null && pct(s.scheduled, s.forecast) ? el('span', { class: 'big top' }, pct(s.scheduled, s.forecast)) : null,
+        field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
         s.scheduledFrom === 'hotschedules' ? el('span', { class: 'sub' }, 'from HotSchedules')
           : s.scheduled == null && data.hs.pulledAt ? el('span', { class: 'sub' }, s.hsSeen ? 'nothing in HotSchedules yet' : 'not in the HotSchedules report') : null)),
       el('td', { 'data-l': 'vs target' }, vsPill(s)),
