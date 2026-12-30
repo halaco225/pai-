@@ -68,6 +68,7 @@ app.use('/api/brief', require('./routes/brief'));
 app.use('/api/tracker', require('./routes/tracker'));
 app.use('/api/audits', require('./routes/audits'));
 app.use('/api/frs', require('./routes/frs'));
+app.use('/api/labor', require('./routes/labor'));
 app.use('/api/agent', require('./routes/agent'));
 
 app.get('/change-password', (req, res) => {
@@ -116,6 +117,11 @@ app.get('/weekly-recap', (req, res) => {
 app.get('/frs', (req, res) => {
   if (!req.session.user) return res.redirect('/');
   res.sendFile(path.join(__dirname, 'public', 'frs.html'));
+});
+
+app.get('/labor', (req, res) => {
+  if (!req.session.user) return res.redirect('/');
+  res.sendFile(path.join(__dirname, 'public', 'labor.html'));
 });
 
 app.get('/daily-intel', (req, res) => {
@@ -194,6 +200,12 @@ app.listen(PORT, async () => {
     console.log(`   FRS DB: initialized ✓`);
   } catch (err) {
     console.log(`   FRS DB: init failed (${err.message})`);
+  }
+  try {
+    await require('./services/labor-db').initLaborDB();
+    console.log(`   Labor DB: initialized ✓`);
+  } catch (err) {
+    console.log(`   Labor DB: init failed (${err.message})`);
   }
   try {
     await require('./services/db').initCredentialsDB();

@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["server.js"],
       "port": 3000
+    },
+    {
+      "name": "labor-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/labor-demo.js"],
+      "port": 3111
     }
   ]
 }

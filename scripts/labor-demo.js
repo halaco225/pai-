@@ -1,0 +1,64 @@
+// A stand-in server for looking at the Labor page with made-up stores: the real
+// page and the real routes/labor.js, over an in-memory database. No login, no
+// Postgres, nothing real. Run it, open http://localhost:3111/labor.
+//   node scripts/labor-demo.js [coach]     - "coach" signs you in as an area coach
+const path = require('path');
+const express = require('express');
+
+process.env.LABOR_REGIONS = ''; // the demo's made-up region is not the real pilot one
+const asCoach =process.argv[2] === 'coach';
+const user = asCoach
+  ? { username: 'coacha', name: 'Coach A', role: 'area_coach', scope: { type: 'area_coach', ac_name: 'Coach A' } }
+  : { username: 'rdox', name: 'Region X', role: 'rdo', scope: { type: 'rdo', rc_name: 'Region X', area_coaches: ['Coach A', 'Coach B'] } };
+
+const stores = [
+  ['010001', 'Store One', 'Coach A', 17700, 1.4], ['010002', 'Store Two', 'Coach A', 14600, 2.3], ['010003', 'Store Three', 'Coach A', 29000, 1.3],
+  ['010004', 'Store Four', 'Coach B', 15400, 1.5], ['010005', 'Store Five', 'Coach B', 17100, 3.6], ['010006', 'Store Six', 'Coach B', 0, 0],
+];
+const assignments = {}, plan = {}, weeks = {};
+for (const [id, name, coach, sales] of stores) {
+  assignments[id] = { store_id: id, store_name: name, area_coach: coach, region_coach: 'Region X', vp: 'VP One' };
+  // Store Six has no plan row, to show what that looks like.
+  if (sales) plan[id] = { planWpra: sales * 0.98, crewPct: 0.12, hamDollars: 700, offsetDollars: 0, shiftHoursAdj: 10, shiftRate: 15 };
+}
+let settings = { base: 100, threshold: 6000, step: 500, subtract: 70 };
+const DAY = 86400000;
+
+const fake = (id, exports) => { require.cache[require.resolve(id)] = { id, filename: id, loaded: true, exports }; };
+fake('../middleware/auth', { requireAuth: (req, res, next) => { req.session = { user }; next(); } });
+fake('../services/frs-db', { getAssignments: async () => assignments });
+fake('../services/frs-pull', { easternDay: d => d.toISOString().slice(0, 10) });
+fake('../services/labor-db', {
+  getPlan: async () => plan,
+  getSettings: async () => settings,
+  latestSettings: async () => settings,
+  getWeekRows: async w => weeks[w] || {},
+  saveWeekRow: async (w, id, ch) => {
+    const r = ((weeks[w] = weeks[w] || {})[id] = weeks[w][id] || {});
+    Object.assign(r, ch, { approvedAt: null, approvedBy: null });
+  },
+  setApproved: async (w, id, by) => {
+    const r = ((weeks[w] = weeks[w] || {})[id] = weeks[w][id] || {});
+    r.approvedBy = by; r.approvedAt = by ? new Date().toISOString() : null;
+  },
+  getSalesHistory: async (ids, from, to) => {
+    const out = [];
+    for (const [id, , , sales, daas] of stores) {
+      if (!ids.includes(id) || !sales) continue;
+      let k = 0;
+      for (let t = Date.parse(from); t <= Date.parse(to); t += 7 * DAY, k++) {
+        out.push({ storeId: id, weekStart: new Date(t).toISOString().slice(0, 10), netSales: sales * (0.97 + 0.02 * k), of1Pct: daas, crewPct: 17 });
+      }
+    }
+    return out.sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+  },
+  savePlan: async () => {}, saveSettings: async (y, p, s) => { settings = s; },
+});
+
+const app = express();
+app.use(express.json());
+app.get('/api/auth/me', (req, res) => res.json({ authenticated: true, user }));
+app.use('/api/labor', require('../routes/labor'));
+app.get('/labor', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'labor.html')));
+app.use(express.static(path.join(__dirname, '..', 'public')));
+app.listen(3111, () => console.log(`Labor demo (${user.name}) on http://localhost:3111/labor`));

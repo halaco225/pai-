@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>P.AI — Labor</title>
+<link rel="stylesheet" href="/css/styles.css" />
+<style>
+  .main-content, .page-body { min-width: 0; }
+  @media (max-width: 700px) { .page-body { padding: 16px; } }
+  .lb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 14px; }
+  .week-nav { display: flex; align-items: center; gap: 8px; }
+  .week-label { font-size: 16px; font-weight: 800; }
+  .week-range { font-size: 12px; color: var(--text-secondary); }
+  .spacer { flex: 1; }
+  #err, .note { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 13px; color: var(--text-secondary); }
+  #err { border-color: var(--danger); color: var(--danger); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .tile .k { font-size: 12px; color: var(--text-secondary); }
+  .tile .v { font-size: 22px; font-weight: 800; margin: 2px 0; }
+  .tile .s { font-size: 12px; color: var(--text-secondary); }
+  .wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
+  table.lb { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .lb th, .lb td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .lb th { font-weight: 600; font-size: 12px; color: var(--text-secondary); }
+  .lb th:first-child, .lb td:first-child { text-align: left; }
+  .lb tr.store { cursor: pointer; }
+  .lb tr.store:hover, .lb tr.store.open { background: var(--surface-2); }
+  .lb tr.coach td { background: var(--surface-2); font-weight: 700; color: var(--text-secondary); }
+  .lb .sub { display: block; font-size: 11px; color: var(--text-secondary); }
+  .lb .big { font-weight: 800; }
+  .lb input[type=text] { width: 92px; height: 30px; padding: 0 8px; text-align: right; font: inherit; color: var(--text-primary);
+    background: var(--surface-3); border: 1px solid var(--border-light); border-radius: 6px; }
+  .lb input[type=text].pct { width: 62px; }
+  .lb input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .lb input[type=text]:disabled { background: transparent; border-color: transparent; }
+  .lb input.edited { border-color: var(--warning); }
+  .lb input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--success); }
+  .reset { background: none; border: 0; color: var(--warning); cursor: pointer; font-size: 13px; padding: 0 4px; }
+  .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.ok { background: rgba(16,185,129,0.12); color: var(--success); }
+  .pill.bad { background: rgba(239,68,68,0.12); color: var(--danger); }
+  .pill.wait { background: var(--surface-3); color: var(--text-secondary); }
+  .panel { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .panel h2 { font-size: 16px; margin: 0; }
+  .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; }
+  .cols h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0 0 6px; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 3px 0; color: var(--text-secondary); }
+  .kv span:last-child { color: var(--text-primary); }
+  .kv.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 7px; font-weight: 800; color: var(--text-primary); }
+  .notdone { margin-bottom: 16px; }
+  .notdone table { font-size: 13px; border-collapse: collapse; }
+  .notdone td, .notdone th { padding: 4px 16px 4px 0; text-align: left; font-weight: 400; }
+  .notdone th { color: var(--text-secondary); font-size: 12px; }
+  dialog { background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-light); border-radius: 12px; padding: 20px; max-width: 520px; width: calc(100% - 32px); }
+  dialog::backdrop { background: rgba(0,0,0,0.6); }
+  dialog label { display: block; font-size: 12px; color: var(--text-secondary); margin: 10px 0 4px; }
+  dialog input[type=text] { width: 100%; height: 34px; padding: 0 10px; font: inherit; color: var(--text-primary); background: var(--surface-3); border: 1px solid var(--border-light); border-radius: 6px; }
+  .four { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 12px; }
+  .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  /* On a phone each store becomes its own card and every number names itself. */
+  @media (max-width: 700px) {
+    .lb thead { display: none; }
+    .lb tr { display: block; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+    .lb td { display: flex; justify-content: space-between; align-items: center; border: 0; padding: 4px 10px; white-space: normal; }
+    .lb td[data-l]::before { content: attr(data-l); color: var(--text-secondary); font-size: 12px; }
+    .lb td:first-child { font-weight: 700; font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-text">P<span>.AI</span></div>
+      <div class="logo-sub">Ayvaz Pizza LLC</div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Navigation</div>
+      <a href="/dashboard" class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Dashboard
+      </a>
+      <div class="nav-section-label">Modules</div>
+      <a href="/frs" class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+        FRS Review
+      </a>
+      <a href="/labor" class="nav-item active">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        Labor
+      </a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar" id="userInitial">?</div>
+        <div class="user-info">
+          <div class="user-name" id="userName">Loading...</div>
+          <div class="user-role" id="userRole"></div>
+        </div>
+        <button class="btn-logout" onclick="logout()" aria-label="Sign out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content">
+    <div class="page-header">
+      <h1>Labor</h1>
+      <p>Each store's HotSchedules target for the week. Forecast and DaaS % are filled in for you; change either one, enter what you scheduled, and tick Approved.</p>
+    </div>
+
+    <div class="page-body">
+      <p id="err" role="alert" hidden></p>
+      <div class="lb-bar">
+        <div class="week-nav">
+          <button class="btn btn-ghost" id="prevWeek" aria-label="Previous week">‹</button>
+          <div><div class="week-label" id="weekLabel">&nbsp;</div><div class="week-range" id="weekRange"></div></div>
+          <button class="btn btn-ghost" id="nextWeek" aria-label="Next week">›</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn btn-secondary" id="planBtn" hidden>Upload labor plan</button>
+      </div>
+      <div id="notes"></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="notdone" id="notDone"></div>
+      <div class="wrap"><table class="lb"><thead id="head"></thead><tbody id="body"></tbody></table></div>
+      <div id="panel"></div>
+    </div>
+  </div>
+</div>
+
+<dialog id="planDlg" aria-labelledby="planTitle">
+  <h2 id="planTitle" style="font-size:16px;margin:0 0 6px">Upload labor plan</h2>
+  <p style="font-size:13px;color:var(--text-secondary);margin:0">The quarterly plan workbook (.xlsx). P.AI keeps each store's plan numbers for each period and nothing else. The file itself is not stored.</p>
+  <label for="planFile">Workbook</label>
+  <input type="file" id="planFile" accept=".xlsx" />
+  <div id="planPreview" style="font-size:13px;margin-top:10px"></div>
+  <div id="planNums" hidden>
+    <p style="font-size:12px;color:var(--text-secondary);margin:12px 0 0">Shift labor numbers from the plan's formula. They are remembered from the last upload.</p>
+    <div class="four">
+      <div><label for="nBase">Base shift hours</label><input type="text" id="nBase" inputmode="decimal" /></div>
+      <div><label for="nThreshold">Sales where hours start to rise ($)</label><input type="text" id="nThreshold" inputmode="decimal" /></div>
+      <div><label for="nStep">Sales per extra hour ($)</label><input type="text" id="nStep" inputmode="decimal" /></div>
+      <div><label for="nSubtract">Hours taken off</label><input type="text" id="nSubtract" inputmode="decimal" /></div>
+    </div>
+  </div>
+  <p id="planErr" role="alert" style="color:var(--danger);font-size:13px;margin:10px 0 0" hidden></p>
+  <div class="dlg-actions">
+    <button class="btn btn-ghost" id="planCancel">Cancel</button>
+    <button class="btn btn-primary" id="planSave" disabled>Save plan</button>
+  </div>
+</dialog>
+
+<script>
+  let data = null;      // GET /week, the week on screen
+  let open = null;      // storeId of the open panel
+  let wanted = 0;       // the latest request; an older answer is dropped
+
+  const $ = id => document.getElementById(id);
+
+  // Build a node. Strings become text nodes, so server text never reaches innerHTML.
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k in n && k !== 'list') n[k] = v;
+      else n.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
+    return n;
+  }
+
+  async function api(path, opts) {
+    const res = await fetch('/api/labor' + path, opts);
+    if (res.status === 401) { window.location.href = '/'; throw new Error('Signed out'); }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+    return body;
+  }
+  const send = (method, path, body) =>
+    api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  function showError(msg) { $('err').textContent = msg; $('err').hidden = !msg; }
+
+  const money = n => (n == null ? '—' : '$' + Math.round(n).toLocaleString());
+  const pct = (n, of) => (n == null || !(of > 0) ? '' : (n / of * 100).toFixed(1) + '%');
+  const day = s => new Date(s + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const parse = s => { const t = String(s).replace(/[$,%\s]/g, ''); return t === '' ? null : Number(t); };
+
+  const WHY = {
+    no_plan: 'No plan loaded', no_settings: 'No plan loaded',
+    needs_forecast: 'Needs a forecast', needs_daas: 'Needs DaaS %',
+  };
+
+  async function load(weekStart) {
+    const mine = ++wanted;
+    try {
+      const d = await api('/week' + (weekStart ? '/' + weekStart : ''));
+      if (mine !== wanted) return;
+      data = d;
+      if (open && !d.stores.some(s => s.storeId === open)) open = null;
+      showError('');
+      render();
+    } catch (e) { if (mine === wanted) showError(e.message); }
+  }
+
+  // Every write answers with the whole week, so the screen is always what was saved.
+  async function write(fn) {
+    try { data = await fn(); showError(''); } catch (e) { showError(e.message); }
+    render();
+  }
+  const base = id => `/week/${data.week.weekStart}/store/${id}`;
+  const save = (id, change) => write(() => send('PUT', base(id), change));
+  const approve = (id, approved) => write(() => send('POST', base(id) + '/approve', { approved }));
+
+  function vsPill(s) {
+    if (!s.target) return el('span', { class: 'pill wait' }, WHY[s.why] || 'No target');
+    if (s.scheduled == null) return el('span', { class: 'pill wait' }, 'Needs schedule');
+    const d = s.target.total - s.scheduled;
+    return el('span', { class: 'pill ' + (d >= 0 ? 'ok' : 'bad') }, `${money(Math.abs(d))} ${d >= 0 ? 'under' : 'over'}`);
+  }
+
+  // A number the coach can change. Typing saves; the arrow puts the suggestion back.
+  function field(s, key, value, edited, label, isPct) {
+    const input = el('input', {
+      type: 'text', inputMode: 'decimal', class: (isPct ? 'pct ' : '') + (edited ? 'edited' : ''),
+      value: value == null ? '' : isPct ? value.toFixed(1) : Math.round(value).toLocaleString(),
+      disabled: !data.editable, 'aria-label': `${s.storeName || s.storeId} ${label}`,
+      placeholder: data.editable ? 'enter' : '',
+      onclick: e => e.stopPropagation(),
+      onchange: e => {
+        const v = parse(e.target.value);
+        if (v !== null && !(v >= 0)) { showError(`${label} must be a number`); render(); return; }
+        save(s.storeId, { [key]: v });
+      },
+    });
+    const reset = edited && data.editable && key !== 'scheduled' && el('button', {
+      class: 'reset', title: 'Put the suggested number back', 'aria-label': `Reset ${label} for ${s.storeName || s.storeId}`,
+      onclick: e => { e.stopPropagation(); save(s.storeId, { [key]: null }); },
+    }, '↺');
+    return [reset, input];
+  }
+
+  function row(s) {
+    const t = s.target;
+    return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
+      el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, s.storeId)),
+      el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
+      el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
+      el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? money(t.total) : '—'), el('span', { class: 'sub' }, t ? pct(t.total, s.forecast) : ''))),
+      el('td', { 'data-l': 'Scheduled' }, el('span', null, field(s, 'scheduled', s.scheduled, false, 'scheduled labor'))),
+      el('td', { 'data-l': 'vs target' }, vsPill(s)),
+      el('td', { 'data-l': 'Approved' }, el('input', {
+        type: 'checkbox', checked: s.status === 'approved', 'aria-label': `Approve ${s.storeName || s.storeId}`,
+        disabled: !data.editable || !t || s.scheduled == null,
+        onclick: e => e.stopPropagation(), onchange: e => approve(s.storeId, e.target.checked),
+      })));
+  }
+
+  function totals(stores) {
+    let f = 0, t = 0, x = 0, missing = 0, noTarget = 0;
+    for (const s of stores) {
+      if (!s.target) { noTarget++; continue; }
+      f += s.forecast; t += s.target.total;
+      if (s.scheduled == null) missing++; else x += s.scheduled;
+    }
+    return { f, t, x, missing, noTarget, withSched: stores.filter(s => s.target && s.scheduled != null) };
+  }
+
+  function render() {
+    if (!data) return;
+    const w = data.week, stores = data.stores;
+    $('weekLabel').textContent = `P${w.period} W${w.week}`;
+    $('weekRange').textContent = `${day(w.weekStart)} – ${day(w.weekEnd)}`;
+    $('prevWeek').disabled = !data.prev; $('nextWeek').disabled = !data.next;
+    $('planBtn').hidden = !data.canUpload;
+
+    const notes = [];
+    if (!data.planLoaded) notes.push(`No labor plan is loaded for P${w.period} ${w.year}, so there are no targets yet. ${data.canUpload ? 'Upload it with the button above.' : 'Your RDO uploads it once a quarter.'}`);
+    if (!data.editable) notes.push('This week has started, so its plan can no longer be changed.');
+    if (!stores.length) notes.push('No stores are assigned to you.');
+    $('notes').replaceChildren(...notes.map(n => el('p', { class: 'note' }, n)));
+
+    const a = totals(stores);
+    // Compare like with like: only stores that have a schedule count toward over/under.
+    const tSched = a.withSched.reduce((n, s) => n + s.target.total, 0);
+    const diff = tSched - a.x;
+    const tile = (k, v, s) => el('div', { class: 'tile' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 's' }, s));
+    $('tiles').replaceChildren(
+      tile('Forecast', money(a.f), `${stores.length} ${stores.length === 1 ? 'store' : 'stores'}`),
+      tile('HotSchedules target', money(a.t), pct(a.t, a.f) ? pct(a.t, a.f) + ' of sales' : (a.noTarget ? 'no targets yet' : '')),
+      tile('Scheduled', a.withSched.length ? money(a.x) : '—',
+        !a.withSched.length ? 'none entered yet' : `${money(Math.abs(diff))} ${diff >= 0 ? 'under' : 'over'}${a.missing ? `, ${a.missing} still to enter` : ''}`),
+      tile('Approved', `${stores.filter(s => s.status === 'approved').length} of ${stores.length}`, 'tick each store when its schedule is right'));
+
+    const nd = (data.notDone || []).filter(c => c.needsSchedule || c.notApproved);
+    $('notDone').replaceChildren(...(data.notDone && data.editable ? [el('div', { class: 'note', style: 'margin:0' },
+      nd.length ? el('table', null,
+        el('tr', null, el('th', null, 'Not done yet'), el('th', null, 'No schedule'), el('th', null, 'Not approved')),
+        nd.map(c => el('tr', null, el('td', null, c.coach), el('td', null, `${c.needsSchedule} of ${c.stores}`), el('td', null, `${c.notApproved} of ${c.stores}`))))
+        : 'Every store has a schedule and is approved.')] : []));
+
+    $('head').replaceChildren(el('tr', null, ['Store', 'Forecast', 'DaaS %', 'Target', 'Scheduled', 'vs target', 'Approved'].map(h => el('th', null, h))));
+    const coaches = [...new Set(stores.map(s => s.areaCoach || 'No area coach'))].sort();
+    const body = [];
+    for (const c of coaches) {
+      const mine = stores.filter(s => (s.areaCoach || 'No area coach') === c);
+      if (coaches.length > 1) {
+        const m = totals(mine);
+        body.push(el('tr', { class: 'coach' }, el('td', { colSpan: 7 }, `${c} · ${mine.length} stores · target ${money(m.t)}${m.withSched.length ? ` · scheduled ${money(m.x)}` : ''}`)));
+      }
+      body.push(...mine.map(row));
+    }
+    $('body').replaceChildren(...body);
+    renderPanel();
+  }
+
+  function renderPanel() {
+    const s = open && data.stores.find(x => x.storeId === open);
+    if (!s) { $('panel').replaceChildren(); return; }
+    const kv = (k, v, total) => el('div', { class: 'kv' + (total ? ' total' : '') }, el('span', null, k), el('span', null, v));
+    const t = s.target;
+    const build = t ? [
+      kv('Crew labor', money(t.crew)), kv('Shift labor', money(t.shift)), kv('HAM labor', money(t.ham)),
+      t.offset ? kv('Offset', money(t.offset)) : null,
+      kv('HotSchedules target', `${money(t.total)}  ${pct(t.total, s.forecast)}`, true),
+      kv('DaaS (not in the target)', money(t.daas)),
+    ] : [el('p', { class: 'kv' }, WHY[s.why] || 'No target')];
+    const why = [
+      ...s.history.map(h => kv(h.label.replace(/W(\d+)$/, ' W$1'), money(h.netSales))),
+      s.weeksUsed ? kv(`${s.weeksUsed}-week average`, money(s.forecastSuggested), true) : kv('No recent FRS weeks', '—'),
+      s.planWeeklySales != null ? kv('Plan weekly sales', money(s.planWeeklySales)) : null,
+      s.forecastEdited ? kv('You entered', money(s.forecast)) : null,
+      s.daasSuggested != null ? kv('DaaS % (OF1) average', s.daasSuggested.toFixed(1) + '%') : null,
+    ];
+    $('panel').replaceChildren(el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' }, el('h2', null, s.storeName || s.storeId), el('span', { class: 'spacer' }),
+        el('button', { class: 'btn btn-ghost', onclick: () => { open = null; render(); } }, 'Close')),
+      el('div', { class: 'cols' },
+        el('div', null, el('h3', null, 'How the target is built'), build),
+        el('div', null, el('h3', null, 'If sales come in at'),
+          s.ladder.length ? s.ladder.map(r => kv(money(r.sales), money(r.target), r.sales === s.forecast)) : el('p', { class: 'kv' }, '—')),
+        el('div', null, el('h3', null, 'Why this forecast'), why))));
+  }
+
+  // ── Plan upload: preview first, save only on the second press.
+  const NUMS = { base: 'nBase', threshold: 'nThreshold', step: 'nStep', subtract: 'nSubtract' };
+  function planError(msg) { $('planErr').textContent = msg; $('planErr').hidden = !msg; }
+  function planForm() { const f = new FormData(); f.append('file', $('planFile').files[0]); return f; }
+  function openPlan() {
+    $('planFile').value = ''; $('planPreview').replaceChildren(); $('planNums').hidden = true; $('planSave').disabled = true;
+    planError(''); $('planDlg').showModal();
+  }
+  async function previewPlan() {
+    planError(''); $('planSave').disabled = true; $('planNums').hidden = true;
+    if (!$('planFile').files[0]) return;
+    $('planPreview').replaceChildren('Reading the workbook…');
+    try {
+      const p = await api('/plan/preview', { method: 'POST', body: planForm() });
+      const years = [...new Set(p.periods.map(x => x.year))];
+      $('planPreview').replaceChildren(
+        el('p', { style: 'margin:0 0 4px' }, `${p.storeCount} stores. ` + years.map(y => `${y}: P${p.periods.filter(x => x.year === y).map(x => x.period).join(', P')}`).join(' · ')),
+        p.notInAlignment ? el('p', { style: 'margin:0;color:var(--text-secondary)' }, `${p.notInAlignment} stores in the file are not in P.AI's alignment and will not show for anyone.`) : null,
+        p.missingFromPlan ? el('p', { style: 'margin:0;color:var(--warning)' }, `${p.missingFromPlan} stores in P.AI are not in this file and will have no target.`) : null,
+        ...p.warnings.slice(0, 5).map(w => el('p', { style: 'margin:0;color:var(--warning)' }, w)));
+      for (const [k, id] of Object.entries(NUMS)) $(id).value = p.settings ? p.settings[k] : '';
+      $('planNums').hidden = false; $('planSave').disabled = false;
+    } catch (e) { $('planPreview').replaceChildren(); planError(e.message); }
+  }
+  async function savePlan() {
+    const f = planForm();
+    for (const [k, id] of Object.entries(NUMS)) {
+      const v = parse($(id).value);
+      if (!(v > 0)) { planError('All four shift numbers are needed, each above zero.'); return; }
+      f.append(k, v);
+    }
+    $('planSave').disabled = true; planError('');
+    try {
+      await api('/plan', { method: 'POST', body: f });
+      $('planDlg').close();
+      await load(data && data.week.weekStart);
+    } catch (e) { planError(e.message); $('planSave').disabled = false; }
+  }
+
+  async function logout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/';
+  }
+
+  async function init() {
+    const res = await fetch('/api/auth/me');
+    const me = await res.json().catch(() => ({}));
+    if (!res.ok || !me.authenticated) { window.location.href = '/'; return; }
+    $('userName').textContent = me.user.name;
+    $('userRole').textContent = String(me.user.role || '').toUpperCase();
+    $('userInitial').textContent = String(me.user.name || '?').charAt(0).toUpperCase();
+    await load();
+  }
+
+  $('prevWeek').addEventListener('click', () => data && data.prev && load(data.prev));
+  $('nextWeek').addEventListener('click', () => data && data.next && load(data.next));
+  $('planBtn').addEventListener('click', openPlan);
+  $('planFile').addEventListener('change', previewPlan);
+  $('planSave').addEventListener('click', savePlan);
+  $('planCancel').addEventListener('click', () => $('planDlg').close());
+  init();
+</script>
+<script src="/js/pai-agent.js" defer></script>
+</body>
+</html>
