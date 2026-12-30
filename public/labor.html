@@ -222,6 +222,8 @@
   function vsPill(s) {
     if (!s.target) return el('span', { class: 'pill wait' }, WHY[s.why] || 'No target');
     if (s.scheduled == null) return el('span', { class: 'pill wait' }, 'Needs schedule');
+    // A half-built schedule would otherwise read as far under target, in green.
+    if (s.scheduledFrom === 'hotschedules' && s.scheduled < s.target.total * 0.6) return el('span', { class: 'pill wait', title: `${money(s.scheduled)} scheduled so far against a target of ${money(s.target.total)}` }, 'Schedule not finished');
     const d = s.target.total - s.scheduled;
     return el('span', { class: 'pill ' + (d >= 0 ? 'ok' : 'bad') }, `${money(Math.abs(d))} ${d >= 0 ? 'under' : 'over'}`);
   }
@@ -332,7 +334,8 @@
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
       el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? money(t.total) : '—'), el('span', { class: 'sub' }, t ? pct(t.total, s.forecast) : ''))),
       el('td', { 'data-l': 'Scheduled' }, el('span', null, field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
-        s.scheduledFrom === 'hotschedules' ? el('span', { class: 'sub' }, 'from HotSchedules') : null)),
+        s.scheduledFrom === 'hotschedules' ? el('span', { class: 'sub' }, 'from HotSchedules')
+          : s.scheduled == null && data.hs.pulledAt ? el('span', { class: 'sub' }, s.hsSeen ? 'nothing in HotSchedules yet' : 'not in the HotSchedules report') : null)),
       el('td', { 'data-l': 'vs target' }, vsPill(s)),
       el('td', { 'data-l': 'Approved' }, el('input', {
         type: 'checkbox', checked: s.status === 'approved' || s.status === 'sent', 'aria-label': `Approve ${s.storeName || s.storeId}`,

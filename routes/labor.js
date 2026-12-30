@@ -175,7 +175,8 @@ async function build(user, week) {
       storeId: id, storeName: a[id].store_name || null, areaCoach: a[id].area_coach || null,
       forecast, forecastSuggested, forecastEdited: row.forecast != null,
       forecastFrom: hsForecast != null ? 'hotschedules' : s.weeksUsed ? 'history' : 'plan', historyForecast: s.weeksUsed ? s.forecast : null,
-      hsForecast, hsScheduled: hsSched, scheduledFrom: scheduled == null ? null : (fz || row.schedDollars == null) && hsSched != null && scheduled === hsSched ? 'hotschedules' : 'typed',
+      // Why a schedule is missing: HotSchedules has the store with nothing scheduled, or does not list it at all.
+      hsSeen: !!h, hsForecast, hsScheduled: hsSched, scheduledFrom: scheduled == null ? null : (fz || row.schedDollars == null) && hsSched != null && scheduled === hsSched ? 'hotschedules' : 'typed',
       daasPct, daasSuggested: s.daasPct, daasEdited: row.daasPct != null,
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),

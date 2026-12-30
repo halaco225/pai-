@@ -493,7 +493,9 @@ describe('HotSchedules', () => {
     expect((await get()).body.stores[0]).toMatchObject({ forecast: 9000, scheduled: 1900, scheduledFrom: 'typed', hsScheduled: 2100 });
     db.getWeekRows.mockResolvedValue({});
     db.getHs.mockResolvedValue(pulled({ sched: 0 }));
-    expect((await get()).body.stores[0]).toMatchObject({ scheduled: null, status: 'needs_schedule' });
+    expect((await get()).body.stores[0]).toMatchObject({ scheduled: null, status: 'needs_schedule', hsSeen: true });
+    db.getHs.mockResolvedValue({});
+    expect((await get()).body.stores[0].hsSeen).toBe(false);
   });
 
   test('pull now: saves what came back and answers with the week', async () => {
