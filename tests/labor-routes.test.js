@@ -507,6 +507,26 @@ describe('HotSchedules', () => {
     expect(db.saveHs).toHaveBeenCalledWith(WEEK, [{ storeId: '010001', sales: 1, sched: 2, actual: 3 }]);
   });
 
+  test('mid-week: sales and labor through yesterday are a running total, paced against the planned target %', async () => {
+    now.mockReturnValue(Date.parse('2027-01-08T15:00:00Z'));
+    db.getHs.mockResolvedValue(pulled({ wtdSales: 5000, wtdActual: 1100, wtdThrough: '2027-01-07' }));
+    const s = (await get()).body.stores[0];
+    expect(s.soFar).toEqual({ sales: 5000, labor: 1100, through: '2027-01-07', days: 3 });
+    const share = s.target.total / s.forecast;
+    expect(s.pace).toMatchObject({ days: 3, sales: 5000, labor: 1100 });
+    expect(s.pace.diff).toBeCloseTo(share * 5000 - 1100, 6);
+    expect(s.pace.laborPct).toBeCloseTo(22, 6);
+  });
+
+  test('the day after the week ends, HotSchedules sales stand in until FRS loads, and FRS wins when it does', async () => {
+    now.mockReturnValue(Date.parse('2027-01-12T15:00:00Z'));
+    db.getHs.mockResolvedValue(pulled({ sales: 12500, actual: 2300, pulledAt: '2027-01-12T14:00:00Z' }));
+    db.getSalesHistory.mockResolvedValue([]);
+    expect((await get()).body.stores[0].post).toMatchObject({ sales: 12500, labor: 2300, salesSource: 'hotschedules' });
+    db.getSalesHistory.mockResolvedValue([{ storeId: '010001', weekStart: WEEK, netSales: 12000, of1Pct: 2, crewPct: 20 }]);
+    expect((await get()).body.stores[0].post).toMatchObject({ sales: 12000, salesSource: 'frs' });
+  });
+
   test('approving holds the numbers as ticked; un-approving lets them follow again', async () => {
     db.getHs.mockResolvedValue(pulled());
     const ok = v => request(app).post(`/api/labor/week/${WEEK}/store/010001/approve`).send({ approved: v });

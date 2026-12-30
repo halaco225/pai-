@@ -30,10 +30,25 @@ function readWeek(filePath) {
   return { stores: [...out.values()], weekLabel };
 }
 
-async function pullWeek(week) {
-  const dl = await downloadFourthReport('LABOR', week.weekStart, week.weekEnd);
+async function pullRange(from, to) {
+  const dl = await downloadFourthReport('LABOR', from, to);
   if (!dl.success) throw new Error(dl.error || 'HotSchedules did not answer');
   try { return readWeek(dl.filePath); } finally { fs.unlink(dl.filePath, () => {}); }
+}
+
+// The whole week, and while it is running a second read of just the days that are
+// over (through yesterday): there the sales are actual, so sales and labor so far
+// are a true running total rather than actual days mixed with forecast ones.
+async function pullWeek(week, today) {
+  const full = await pullRange(week.weekStart, week.weekEnd);
+  if (!(today > week.weekStart && today <= week.weekEnd)) return full;
+  const through = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const soFar = new Map((await pullRange(week.weekStart, through)).stores.map(s => [s.storeId, s]));
+  for (const s of full.stores) {
+    const w = soFar.get(s.storeId);
+    Object.assign(s, { wtdSales: w ? w.sales : null, wtdActual: w ? w.actual : null, wtdThrough: through });
+  }
+  return full;
 }
 
 const configured = () => !!(process.env.FOURTH_USER && process.env.FOURTH_PASSWORD);

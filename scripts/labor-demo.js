@@ -32,7 +32,8 @@ fake('../services/frs-pull', { easternDay: d => d.toISOString().slice(0, 10) });
 const hsRows = {};
 fake('../services/labor-fourth', {
   configured: () => true,
-  pullWeek: async () => ({ weekLabel: 'demo', stores: stores.slice(0, 5).map(([id, , , sales], i) => ({ storeId: id, sales: Math.round(sales * 1.03), sched: i < 3 ? Math.round(sales * 0.19) : 0, actual: null })) }),
+  pullWeek: async () => ({ weekLabel: 'demo', stores: stores.slice(0, 5).map(([id, , , sales], i) => ({ storeId: id, sales: Math.round(sales * 1.03), sched: i < 3 ? Math.round(sales * 0.19) : 0, actual: null,
+    wtdSales: Math.round(sales * 0.13), wtdActual: Math.round(sales * 0.13 * (0.185 + i * 0.01)), wtdThrough: new Date(Date.now() - DAY).toISOString().slice(0, 10) })) }),
 });
 // The demo never sends anything: the senders are stand-ins that only log.
 const realSend = require('../services/labor-send');

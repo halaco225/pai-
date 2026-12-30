@@ -58,7 +58,7 @@ function hsState(week, hs) {
 }
 function pullHs(week) {
   if (!pulling.has(week.weekStart)) {
-    pulling.set(week.weekStart, fourth.pullWeek(week)
+    pulling.set(week.weekStart, fourth.pullWeek(week, today())
       .then(async r => { await db.saveHs(week.weekStart, r.stores); attempts.delete(week.weekStart); return r; },
         e => { attempts.set(week.weekStart, { at: Date.now(), error: e.message }); throw e; })
       .finally(() => pulling.delete(week.weekStart)));
@@ -149,6 +149,8 @@ async function build(user, week) {
     if (t && fz && fz.target != null) t.total = fz.target;
     // Freezing on a first look waits for HotSchedules, so the snapshot has the schedule in it.
     if (started && !fz && !(hsNow.canPull && hsNow.auto)) toFreeze.push({ storeId: id, forecast, daasPct, scheduled, target: t ? t.total : null });
+    const soFar = running && h && h.wtdSales > 0 && h.wtdActual > 0
+      ? { sales: h.wtdSales, labor: h.wtdActual, through: h.wtdThrough, days: Math.round((Date.parse(h.wtdThrough) - Date.parse(week.weekStart)) / DAY) + 1 } : null;
     const tally = periodWeeks.map(w => {
       const k = `${id}|${w.weekStart}`, typedV = (typed[k] || {}).actualLabor ?? null;
       // Actual labor dollars from the week's own HotSchedules pull, once it was pulled
@@ -157,9 +159,14 @@ async function build(user, week) {
       const hs7 = math.actualLabor(dailyBy.get(k)), hsx = { days: whole != null ? 7 : hs7.days, dollars: whole ?? hs7.dollars };
       const planned = w.weekStart === week.weekStart ? forecast : (typed[k] || {}).forecast ?? null;
       const labor = typedV ?? hsx.dollars;
-      const r = math.post(p, settings, actuals.find(h => h.storeId === id && h.weekStart === w.weekStart), labor)
+      // FRS lands the Tuesday after. Until then a HotSchedules read taken after the week
+      // ended has the week's real sales; DaaS is not in it, so the planned % stands in.
+      const frs = actuals.find(x => x.storeId === id && x.weekStart === w.weekStart);
+      const early = !frs && hw && hw.sales > 0 && easternDay(new Date(hw.pulledAt)) > w.weekEnd && w.weekStart === week.weekStart
+        ? { netSales: hw.sales, of1Pct: daasPct, crewPct: 100 } : null;
+      const r = math.post(p, settings, frs || early, labor)
         || { sales: null, daasPct: null, target: null, labor, diff: null, hit: null };
-      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, forecast: planned, laborSource: typedV != null ? 'typed' : hsx.dollars != null ? 'hotschedules' : null, hsLabor: hsx.dollars, daysLoaded: hsx.days };
+      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, salesSource: r.sales == null ? null : frs ? 'frs' : 'hotschedules', forecast: planned, laborSource: typedV != null ? 'typed' : hsx.dollars != null ? 'hotschedules' : null, hsLabor: hsx.dollars, daysLoaded: hsx.days };
     });
     const done = tally.filter(w => w.diff != null);
     const sum = k => done.reduce((n, w) => n + w[k], 0);
@@ -176,6 +183,8 @@ async function build(user, week) {
       forecast, forecastSuggested, forecastEdited: row.forecast != null,
       forecastFrom: hsForecast != null ? 'hotschedules' : s.weeksUsed ? 'history' : 'plan', historyForecast: s.weeksUsed ? s.forecast : null,
       // Why a schedule is missing: HotSchedules has the store with nothing scheduled, or does not list it at all.
+      // While the week runs: sales and labor through yesterday, a true running total.
+      soFar,
       hsSeen: !!h, hsForecast, hsScheduled: hsSched, scheduledFrom: scheduled == null ? null : (fz || row.schedDollars == null) && hsSched != null && scheduled === hsSched ? 'hotschedules' : 'typed',
       daasPct, daasSuggested: s.daasPct, daasEdited: row.daasPct != null,
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
@@ -183,7 +192,9 @@ async function build(user, week) {
       scheduled, target: t, why,
       post: tally.length ? tally[tally.length - 1] : null, tally,
       accuracy: both.length ? { weeks: both.length, forecast: fc, sales: sold, pct: (fc / sold - 1) * 100 } : null,
-      pace: running ? math.pace(p, settings, dailyBy.get(`${id}|${week.weekStart}`), daasPct) : null,
+      pace: !running ? null : soFar && t && forecast > 0
+        ? { days: soFar.days, sales: soFar.sales, labor: soFar.labor, laborPct: soFar.labor / soFar.sales * 100, targetPct: t.total / forecast * 100, diff: t.total / forecast * soFar.sales - soFar.labor }
+        : math.pace(p, settings, dailyBy.get(`${id}|${week.weekStart}`), daasPct),
       ptd: done.length ? { weeks: done.length, sales: sum('sales'), target: sum('target'), labor: sum('labor'), diff: sum('diff') } : null,
       ladder: t ? math.ladder(p, settings, forecast, daasPct) : [],
       status, approvedBy: row.approvedBy || null, approvedAt: row.approvedAt || null,
@@ -197,6 +208,8 @@ async function build(user, week) {
 
   const out = {
     hs: hsNow,
+    // Which week this is to someone reading the page today.
+    when: running ? 'this week' : !started && today() >= shift(week.weekStart, -7) ? 'next week' : started && today() <= shift(week.weekEnd, 7) ? 'last week' : null,
     week, editable: !started, started, running, weeksLeft, canUpload: access.canUpload(user),
     // Targets can go out until the week is over.
     canSend: today() <= week.weekEnd, channels: sender.configured(),

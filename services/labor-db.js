@@ -40,6 +40,8 @@ async function initLaborDB() {
     pulled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (week_start, store_id)
   )`);
+  for (const c of ['wtd_sales NUMERIC', 'wtd_actual NUMERIC', 'wtd_through DATE'])
+    await p.query(`ALTER TABLE labor_hs ADD COLUMN IF NOT EXISTS ${c}`);
   await p.query(`CREATE TABLE IF NOT EXISTS labor_contact (
     id SERIAL PRIMARY KEY, store_id VARCHAR(6) NOT NULL,
     kind VARCHAR(5) NOT NULL, address VARCHAR(200) NOT NULL, label VARCHAR(60),
@@ -175,11 +177,13 @@ async function saveHs(weekStart, rows) {
   if (!p || !rows.length) return;
   const col = k => rows.map(r => r[k] ?? null);
   await p.query(
-    `INSERT INTO labor_hs (week_start, store_id, sales, sched_dollars, act_dollars)
-     SELECT $1::date, s, a, b, c FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::numeric[]) AS u(s, a, b, c)
+    `INSERT INTO labor_hs (week_start, store_id, sales, sched_dollars, act_dollars, wtd_sales, wtd_actual, wtd_through)
+     SELECT $1::date, s, a, b, c, d, e, f::date
+     FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[], $8::text[]) AS u(s, a, b, c, d, e, f)
      ON CONFLICT (week_start, store_id) DO UPDATE SET
-       sales = EXCLUDED.sales, sched_dollars = EXCLUDED.sched_dollars, act_dollars = EXCLUDED.act_dollars, pulled_at = NOW()`,
-    [weekStart, col('storeId'), col('sales'), col('sched'), col('actual')]);
+       sales = EXCLUDED.sales, sched_dollars = EXCLUDED.sched_dollars, act_dollars = EXCLUDED.act_dollars,
+       wtd_sales = EXCLUDED.wtd_sales, wtd_actual = EXCLUDED.wtd_actual, wtd_through = EXCLUDED.wtd_through, pulled_at = NOW()`,
+    [weekStart, col('storeId'), col('sales'), col('sched'), col('actual'), col('wtdSales'), col('wtdActual'), col('wtdThrough')]);
 }
 
 // Keyed "store|week", like the period rows.
@@ -187,10 +191,11 @@ async function getHs(fromWeek, toWeek) {
   const p = getPool();
   if (!p) return {};
   const { rows } = await p.query(
-    `SELECT store_id, ${D('week_start')} AS week_start, sales, sched_dollars, act_dollars, pulled_at FROM labor_hs
+    `SELECT store_id, ${D('week_start')} AS week_start, sales, sched_dollars, act_dollars, pulled_at,
+            wtd_sales, wtd_actual, ${D('wtd_through')} AS wtd_through FROM labor_hs
      WHERE week_start BETWEEN $1 AND $2`, [fromWeek, toWeek]);
   const out = {};
-  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = { sales: num(r.sales), sched: num(r.sched_dollars), actual: num(r.act_dollars), pulledAt: r.pulled_at };
+  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = { sales: num(r.sales), sched: num(r.sched_dollars), actual: num(r.act_dollars), pulledAt: r.pulled_at, wtdSales: num(r.wtd_sales), wtdActual: num(r.wtd_actual), wtdThrough: r.wtd_through };
   return out;
 }
 

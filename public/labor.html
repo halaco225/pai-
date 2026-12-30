@@ -275,18 +275,29 @@
           set(v);
         },
       }),
-      el('span', { class: 'sub' }, typed ? 'typed' : p.laborSource ? 'from HotSchedules' : `HotSchedules: ${p.daysLoaded} of 7 days`),
+      el('span', { class: 'sub' }, typed ? 'typed' : p.laborSource ? 'from HotSchedules' : data.running ? 'fills in as the week runs' : 'not in HotSchedules yet'),
     ];
   }
+  // Target, Scheduled, Actual: the percent is the big number, the dollars sit under it.
+  const cell = (label, big, ...subs) => el('td', { 'data-l': label }, el('span', null, el('span', { class: 'big' }, big || '—'), subs.filter(Boolean).map(x => (typeof x === 'string' ? el('span', { class: 'sub' }, x) : x))));
+  const dayName = ymd => new Date(ymd + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
   function postRow(s) {
-    const p = s.post;
+    const p = s.post, t = s.target, done = p.sales != null;
+    // Once sales are in, the target is the one for those sales; until then, the planned one.
+    const target = done && p.target != null
+      ? cell('Target', pct(p.target, p.sales), money(p.target), 'at actual sales')
+      : cell('Target', t ? pct(t.total, s.forecast) : '', t ? money(t.total) : (WHY[s.why] || 'no target'));
+    const actual = data.running && !done && !s.soFar ? cell('Actual', '', 'fills in as the week runs') : done || !s.soFar
+      ? el('td', { 'data-l': 'Actual' }, el('span', null, el('span', { class: 'big' }, pct(p.labor, p.sales) || '—'), actualField(s)))
+      : cell('Actual', pct(s.soFar.labor, s.soFar.sales), money(s.soFar.labor), `through ${dayName(s.soFar.through)}`);
     return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
       el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, s.storeId)),
-      el('td', { 'data-l': 'Actual sales' }, el('span', null, el('span', { class: 'big' }, money(p.sales)), el('span', { class: 'sub' }, s.forecast != null ? 'forecast ' + money(s.forecast) : ''))),
-      el('td', { 'data-l': 'Target at actual sales' }, el('span', null, el('span', { class: 'big' }, money(p.target)), el('span', { class: 'sub' }, pct(p.target, p.sales)))),
-      el('td', { 'data-l': 'Actual labor' }, el('span', null, actualField(s))),
-      el('td', { 'data-l': 'vs target' }, postPill(s)),
-      el('td', { 'data-l': 'Planned' }, el('span', null, money(s.target && s.target.total), el('span', { class: 'sub' }, s.scheduled != null ? 'scheduled ' + money(s.scheduled) : 'no schedule entered'))));
+      cell('Sales', money(done ? p.sales : s.forecast), done ? `forecast ${money(s.forecast)}` : 'forecast', !done && s.soFar ? `${money(s.soFar.sales)} so far` : null,
+        done && p.salesSource === 'hotschedules' ? 'from HotSchedules, FRS not in yet' : null),
+      target,
+      cell('Scheduled', pct(s.scheduled, s.forecast), s.scheduled == null ? 'no schedule' : money(s.scheduled)),
+      actual,
+      el('td', { 'data-l': 'Result' }, postPill(s)));
   }
   const hits = list => { const done = list.filter(s => s.post.hit != null); return { done: done.length, hit: done.filter(s => s.post.hit).length }; };
   // "3.2% high": the forecast against what sales really were. High forecasts inflate targets.
@@ -302,17 +313,24 @@
     const withSales = stores.filter(s => s.post.sales != null);
     const sales = withSales.reduce((n, s) => n + s.post.sales, 0), fc = withSales.reduce((n, s) => n + (s.forecast || 0), 0);
     const h = hits(stores);
-    $('tiles').replaceChildren(
+    const a = totals(stores), soFar = stores.reduce((n, x) => n + (x.soFar ? x.soFar.labor : 0), 0), soFarSales = stores.reduce((n, x) => n + (x.soFar ? x.soFar.sales : 0), 0);
+    // While the week runs there are no actuals to total yet, so the tiles stay on the plan.
+    if (data.running) $('tiles').replaceChildren(
+      tile('Forecast', money(a.f), `${stores.length} ${stores.length === 1 ? 'store' : 'stores'}`),
+      tile('Target', pct(a.t, a.f) || '—', money(a.t)),
+      tile('Scheduled', a.withSched.length ? pct(a.x, a.fSched) : '—', a.withSched.length ? `${money(a.x)} · ${overUnder(a.withSched.reduce((n, x) => n + x.target.total, 0) - a.x)}${a.missing ? `, ${a.missing} with no schedule` : ''}` : 'none in HotSchedules'),
+      tile('Actual so far', soFar ? pct(soFar, soFarSales) : '—', (paced => (paced.length ? `${soFar ? money(soFar) + ' · ' : ''}${paced.filter(x => x.pace.diff >= 0).length} of ${paced.length} stores on pace` : 'fills in as the week runs'))(stores.filter(x => x.pace))));
+    else $('tiles').replaceChildren(
       tile('Actual sales', withSales.length ? money(sales) : '—', withSales.length ? `forecast was ${money(fc)}` : 'FRS has not loaded this week yet'),
-      tile('Target at actual sales', done.length ? money(sum('target')) : '—', done.length ? pct(sum('target'), sum('sales')) + ' of sales' : ''),
-      tile('Actual labor', done.length ? money(sum('labor')) : '—', done.length ? overUnder(sum('diff')) + ' target' : 'nothing to compare yet'),
+      tile('Target at actual sales', done.length ? pct(sum('target'), sum('sales')) : '—', done.length ? money(sum('target')) : ''),
+      tile('Actual labor', done.length ? pct(sum('labor'), sum('sales')) : '—', done.length ? `${money(sum('labor'))} · ${overUnder(sum('diff'))} target` : 'nothing to compare yet'),
       data.running
         ? (paced => tile('On pace', paced.length ? `${paced.filter(s => s.pace.diff >= 0).length} of ${paced.length}` : '—', paced.length ? 'week to date, from HotSchedules' : 'no HotSchedules days in yet'))(stores.filter(s => s.pace))
         : tile('Hit target', `${h.hit} of ${stores.length}`, h.done < stores.length ? `${stores.length - h.done} still waiting on numbers` : 'every store is in'));
 
     const coaches = [...new Set(stores.map(s => s.areaCoach || 'No area coach'))].sort();
     $('notDone').replaceChildren();
-    $('head').replaceChildren(el('tr', null, ['Store', 'Actual sales', 'Target at actual sales', 'Actual labor', 'vs target', 'Planned'].map(x => el('th', null, x))));
+    $('head').replaceChildren(el('tr', null, ['Store', 'Sales', 'Target', 'Scheduled', 'Actual', 'Result'].map(x => el('th', null, x))));
     const body = [];
     for (const c of coaches) {
       const mine = stores.filter(s => (s.areaCoach || 'No area coach') === c);
@@ -332,8 +350,9 @@
       el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, s.storeId)),
       el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
-      el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? money(t.total) : '—'), el('span', { class: 'sub' }, t ? pct(t.total, s.forecast) : ''))),
+      el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? pct(t.total, s.forecast) : '—'), el('span', { class: 'sub' }, t ? money(t.total) : ''))),
       el('td', { 'data-l': 'Scheduled' }, el('span', null, field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
+        s.scheduled != null && t ? el('span', { class: 'sub' }, pct(s.scheduled, s.forecast)) : null,
         s.scheduledFrom === 'hotschedules' ? el('span', { class: 'sub' }, 'from HotSchedules')
           : s.scheduled == null && data.hs.pulledAt ? el('span', { class: 'sub' }, s.hsSeen ? 'nothing in HotSchedules yet' : 'not in the HotSchedules report') : null)),
       el('td', { 'data-l': 'vs target' }, vsPill(s)),
@@ -351,14 +370,16 @@
       f += s.forecast; t += s.target.total;
       if (s.scheduled == null) missing++; else x += s.scheduled;
     }
-    return { f, t, x, missing, noTarget, withSched: stores.filter(s => s.target && s.scheduled != null) };
+    const withSched = stores.filter(s => s.target && s.scheduled != null);
+    // fSched: forecast of only the stores that have a schedule, so the scheduled % compares like with like.
+    return { f, t, x, missing, noTarget, withSched, fSched: withSched.reduce((n, s) => n + s.forecast, 0) };
   }
 
   function render() {
     if (!data) return;
     const w = data.week, stores = data.stores;
     $('weekLabel').textContent = `P${w.period} W${w.week}`;
-    $('weekRange').textContent = `${day(w.weekStart)} – ${day(w.weekEnd)}`;
+    $('weekRange').textContent = `${day(w.weekStart)} – ${day(w.weekEnd)}${data.when ? ' · ' + data.when : ''}`;
     $('prevWeek').disabled = !data.prev; $('nextWeek').disabled = !data.next;
     $('sendBtn').hidden = !data.canSend || !stores.length;
     $('pullBtn').hidden = !data.hs.canPull || !stores.length;
@@ -369,7 +390,9 @@
 
     const notes = [];
     if (!data.planLoaded) notes.push(`No labor plan is loaded for P${w.period} ${w.year}, so there are no targets yet. It is added to P.AI once a quarter.`);
-    if (data.started) notes.push('This week has started, so its plan is locked. Each store is checked against the target for the sales it actually did, once FRS has the week.');
+    if (data.started) notes.push(data.running
+      ? 'This week is running, so its plan is locked. Actual is a running total through yesterday, read from HotSchedules; the final result comes after the week ends.'
+      : 'Each store is checked against the target for the sales it actually did.');
     if (!stores.length) notes.push('No stores are assigned to you.');
     else if (data.hs.pulling) notes.push('Asking HotSchedules for each store\'s forecast and scheduled labor. This page fills in by itself in about half a minute.');
     else if (data.hs.error) notes.push(`HotSchedules could not be read: ${data.hs.error}. Forecasts are from FRS history and scheduled labor is typed until it can.`);
@@ -386,9 +409,9 @@
     const tile = (k, v, s) => el('div', { class: 'tile' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 's' }, s));
     $('tiles').replaceChildren(
       tile('Forecast', money(a.f), `${stores.length} ${stores.length === 1 ? 'store' : 'stores'}`),
-      tile('HotSchedules target', money(a.t), pct(a.t, a.f) ? pct(a.t, a.f) + ' of sales' : (a.noTarget ? 'no targets yet' : '')),
-      tile('Scheduled', a.withSched.length ? money(a.x) : '—',
-        !a.withSched.length ? 'none entered yet' : `${money(Math.abs(diff))} ${diff >= 0 ? 'under' : 'over'}${a.missing ? `, ${a.missing} still to enter` : ''}`),
+      tile('Target', pct(a.t, a.f) || '—', a.t ? money(a.t) : (a.noTarget ? 'no targets yet' : '')),
+      tile('Scheduled', a.withSched.length ? pct(a.x, a.fSched) : '—',
+        !a.withSched.length ? 'none entered yet' : `${money(a.x)} · ${money(Math.abs(diff))} ${diff >= 0 ? 'under' : 'over'}${a.missing ? `, ${a.missing} still to enter` : ''}`),
       tile('Approved', `${stores.filter(s => s.status === 'approved' || s.status === 'sent').length} of ${stores.length}`, 'tick each store when its schedule is right'));
 
     const nd = (data.notDone || []).filter(c => c.needsSchedule || c.notApproved || c.notSent);
