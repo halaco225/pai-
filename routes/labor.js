@@ -63,8 +63,23 @@ async function build(user, week) {
   const crosses = newest && (newest.year !== week.year || newest.period !== week.period);
   const oldPlan = crosses ? await db.getPlan(newest.year, newest.period) : null;
 
+  // Once the week has started: what actually happened, for every week of the period so far.
+  const started = !editable(week);
+  const periodWeeks = [];
+  for (let w = week; started && w && w.year === week.year && w.period === week.period; w = weekFromDate(shift(w.weekStart, -7))) periodWeeks.unshift(w);
+  const first = started ? periodWeeks[0].weekStart : null;
+  const [actuals, daily, typed] = started ? await Promise.all([
+    db.getSalesHistory(ids, first, week.weekStart), db.getDailyLabor(first, week.weekEnd), db.getTypedActuals(first, week.weekStart),
+  ]) : [[], [], {}];
+  const dailyBy = new Map();
+  for (const d of daily) {
+    const w = weekFromDate(d.day), k = w && `${normStoreId(d.storeId)}|${w.weekStart}`;
+    if (k) dailyBy.set(k, [...(dailyBy.get(k) || []), d]);
+  }
+  const toFreeze = [];
+
   const stores = ids.map(id => {
-    const p = plan[id] || null, row = saved[id] || {};
+    const p = plan[id] || null, row = saved[id] || {}, fz = row.frozen || null;
     const weeks = hist.filter(h => h.storeId === id);
     const from = oldPlan && oldPlan[id];
     const ratio = p && from && p.planWpra > 0 && from.planWpra > 0 ? p.planWpra / from.planWpra : 1;
@@ -72,10 +87,22 @@ async function build(user, week) {
     // No history at all: the plan's own weekly sales is the best guess. DaaS has
     // no such fallback, and a target worked out at 0% would be wrong, so it waits.
     const forecastSuggested = s.weeksUsed ? s.forecast : (p ? p.planWpra : null);
-    const forecast = row.forecast ?? forecastSuggested;
-    const daasPct = row.daasPct ?? s.daasPct;
-    const scheduled = row.schedDollars ?? null;
+    // A frozen plan is shown as it went out, whatever the plan or the history say now.
+    const forecast = fz ? fz.forecast : row.forecast ?? forecastSuggested;
+    const daasPct = fz ? fz.daasPct : row.daasPct ?? s.daasPct;
+    const scheduled = fz ? fz.scheduled : row.schedDollars ?? null;
     const t = math.target(p, settings, forecast, daasPct);
+    if (t && fz && fz.target != null) t.total = fz.target;
+    if (started && !fz) toFreeze.push({ storeId: id, forecast, daasPct, scheduled, target: t ? t.total : null });
+    const tally = periodWeeks.map(w => {
+      const k = `${id}|${w.weekStart}`, hs = math.actualLabor(dailyBy.get(k)), typedV = typed[k] ?? null;
+      const labor = typedV ?? hs.dollars;
+      const r = math.post(p, settings, actuals.find(h => h.storeId === id && h.weekStart === w.weekStart), labor)
+        || { sales: null, daasPct: null, target: null, labor, diff: null, hit: null };
+      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, laborSource: typedV != null ? 'typed' : hs.dollars != null ? 'hotschedules' : null, hsLabor: hs.dollars, daysLoaded: hs.days };
+    });
+    const done = tally.filter(w => w.diff != null);
+    const sum = k => done.reduce((n, w) => n + w[k], 0);
     const sent = sends[id] || null;
     let status = math.status({ target: t && t.total, scheduled, approvedAt: row.approvedAt });
     // Sent only counts while what was sent is still what is approved.
@@ -88,6 +115,8 @@ async function build(user, week) {
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
       scheduled, target: t, why,
+      post: tally.length ? tally[tally.length - 1] : null, tally,
+      ptd: done.length ? { weeks: done.length, sales: sum('sales'), target: sum('target'), labor: sum('labor'), diff: sum('diff') } : null,
       ladder: t ? math.ladder(p, settings, forecast, daasPct) : [],
       status, approvedBy: row.approvedBy || null, approvedAt: row.approvedAt || null,
       sentAt: sent ? sent.at : null,
@@ -95,8 +124,10 @@ async function build(user, week) {
     };
   });
 
+  await db.freeze(week.weekStart, toFreeze);
+
   const out = {
-    week, editable: editable(week), canUpload: access.canUpload(user),
+    week, editable: !started, started, canUpload: access.canUpload(user),
     // Targets can go out until the week is over.
     canSend: today() <= week.weekEnd, channels: sender.configured(),
     prev: (weekFromDate(shift(week.weekStart, -7)) || {}).weekStart || null,
@@ -128,14 +159,15 @@ router.get('/week/:weekStart?', wrap(async (req, res) => {
   res.json(await build(req.session.user, week));
 }));
 
-// One store's week, after the scope and the "not started yet" checks every write shares.
-async function storeWeek(req, res) {
+// One store's week, after the scope check every write shares. The plan can change
+// until the week starts; an actual can only be typed once it has.
+async function storeWeek(req, res, wantStarted = false) {
   const week = weekOf(req.params.weekStart);
   if (!week) return fail(res, 400, 'Not the start of a fiscal week');
   const storeId = normStoreId(req.params.storeId);
   const a = await frsDb.getAssignments();
   if (!storeId || !access.canComment(req.session.user, storeId, a) || !inPilot(a[storeId])) return fail(res, 403, 'Not one of your stores');
-  if (!editable(week)) return fail(res, 409, 'That week has already started');
+  if (editable(week) === wantStarted) return fail(res, 409, wantStarted ? 'That week has not started yet' : 'That week has already started');
   return { week, storeId };
 }
 
@@ -168,6 +200,16 @@ router.post('/week/:weekStart/store/:storeId/approve', wrap(async (req, res) => 
     if (!store || !['ready', 'over', 'approved', 'sent'].includes(store.status)) return fail(res, 409, 'Enter the scheduled labor first');
   }
   await db.setApproved(at.week.weekStart, at.storeId, approved ? req.session.user.username : null);
+  res.json(await build(req.session.user, at.week));
+}));
+
+// Actual hourly labor, typed. It wins over the HotSchedules figure; null puts that back.
+router.put('/week/:weekStart/store/:storeId/actual', wrap(async (req, res) => {
+  const at = await storeWeek(req, res, true);
+  if (!at || !at.week) return;
+  const v = (req.body || {}).actualLabor;
+  if (v !== null && !(typeof v === 'number' && isFinite(v) && v >= 0 && v <= LIMIT.scheduled)) return fail(res, 400, 'actualLabor must be a number');
+  await db.saveActual(at.week.weekStart, at.storeId, v, req.session.user.username);
   res.json(await build(req.session.user, at.week));
 }));
 
@@ -218,6 +260,7 @@ async function outbox(user, week) {
     }) : null);
     return {
       storeId: s.storeId, storeName: s.storeName, held, alreadySent: s.status === 'sent', body: text(false),
+      plan: { storeId: s.storeId, forecast: s.forecast, daasPct: s.daasPct, scheduled: s.scheduled, target: s.target ? s.target.total : null },
       stopLine: to.some(c => c.kind === 'sms' && !texted.has(c.address)),
       to: to.map(c => ({ ...c, body: text(c.kind === 'sms' && !texted.has(c.address)) })),
     };
@@ -228,7 +271,7 @@ router.get('/week/:weekStart/send', wrap(async (req, res) => {
   const week = weekOf(req.params.weekStart);
   if (!week) return fail(res, 400, 'Not the start of a fiscal week');
   const box = await outbox(req.session.user, week);
-  res.json({ channels: sender.configured(), stores: box.map(({ to, ...s }) => ({ ...s, to: to.map(({ id, kind, address, label }) => ({ id, kind, address, label })) })) });
+  res.json({ channels: sender.configured(), stores: box.map(({ to, plan, ...s }) => ({ ...s, to: to.map(({ id, kind, address, label }) => ({ id, kind, address, label })) })) });
 }));
 
 router.post('/week/:weekStart/send', wrap(async (req, res) => {
@@ -255,6 +298,8 @@ router.post('/week/:weekStart/send', wrap(async (req, res) => {
       results.push({ storeId: s.storeId, kind: c.kind, address: c.address, ok, error });
     }
   }
+  // What a store was told is what it is held to: freeze every plan that got through.
+  await db.freeze(week.weekStart, box.filter(s => results.some(r => r.ok && r.storeId === s.storeId)).map(s => s.plan));
   res.json({ results, week: await build(req.session.user, week) });
 }));
 

@@ -46,6 +46,19 @@ fake('../services/labor-db', {
   logSend: async s => { sends.push({ ...s, at: new Date().toISOString() }); },
   getLastSends: async w => Object.fromEntries(sends.filter(s => s.weekStart === w && s.ok).map(s => [s.storeId, { at: s.at, by: s.by }])),
   reachedBefore: async a => [...new Set(sends.filter(s => s.ok && a.includes(s.address)).map(s => s.address))],
+  freeze: async (w, rows) => { for (const r of rows) { const x = ((weeks[w] = weeks[w] || {})[r.storeId] = weeks[w][r.storeId] || {}); if (!x.frozenAt) Object.assign(x, { frozenAt: new Date().toISOString(), frozen: { forecast: r.forecast, daasPct: r.daasPct, scheduled: r.scheduled, target: r.target } }); } },
+  saveActual: async (w, id, v) => { ((weeks[w] = weeks[w] || {})[id] = weeks[w][id] || {}).actualLabor = v; },
+  getTypedActuals: async (from, to) => Object.fromEntries(Object.entries(weeks).filter(([w]) => w >= from && w <= to)
+    .flatMap(([w, rows]) => Object.entries(rows).filter(([, r]) => r.actualLabor != null).map(([id, r]) => [`${id}|${w}`, r.actualLabor]))),
+  // Every past day has a made-up HotSchedules figure, except Store Six, which has none.
+  getDailyLabor: async (from, to) => {
+    const out = [], today = new Date().toISOString().slice(0, 10);
+    for (let t = Date.parse(from); t <= Date.parse(to); t += DAY) {
+      const day = new Date(t).toISOString().slice(0, 10);
+      if (day < today) stores.slice(0, 5).forEach(([id], i) => out.push({ storeId: 'S' + id, day, sales: 2100 + i * 160, pct: 19 + i * 0.7 }));
+    }
+    return out;
+  },
   getPlan: async () => plan,
   getSettings: async () => settings,
   latestSettings: async () => settings,

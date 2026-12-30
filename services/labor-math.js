@@ -53,4 +53,24 @@ function status({ target: t, scheduled, approvedAt }) {
   return scheduled > t ? 'over' : 'ready';
 }
 
-module.exports = { target, ladder, suggest, status };
+// A percent stored as a share (0.225) or as a percent (22.5): either way, a share.
+const share = p => (p <= 1 ? p : p / 100);
+
+// Actual hourly labor for a week from HotSchedules' daily labor % and daily sales.
+// Only a full week counts: six days summed would read as a store under its target.
+function actualLabor(days) {
+  const good = (days || []).filter(d => ok(d.sales) && ok(d.pct) && d.sales > 0 && d.pct > 0);
+  return { days: good.length, dollars: good.length >= 7 ? good.reduce((n, d) => n + d.sales * share(d.pct), 0) : null };
+}
+
+// The post check for one store-week: the target re-worked at what sales actually
+// were, against what labor actually was. null until FRS has the week.
+function post(plan, settings, frs, labor) {
+  if (!frs || !ok(frs.netSales) || !(frs.netSales > 0)) return null;
+  const daasPct = ok(frs.of1Pct) ? (ok(frs.crewPct) && frs.crewPct <= 1 ? frs.of1Pct * 100 : frs.of1Pct) : null;
+  const t = ok(daasPct) ? target(plan, settings, frs.netSales, daasPct) : null;
+  const diff = t && ok(labor) ? t.total - labor : null;
+  return { sales: frs.netSales, daasPct, target: t ? t.total : null, labor: ok(labor) ? labor : null, diff, hit: diff == null ? null : diff >= 0 };
+}
+
+module.exports = { target, ladder, suggest, status, actualLabor, post };

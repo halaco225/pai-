@@ -56,6 +56,8 @@ beforeEach(() => {
   db.getContacts.mockResolvedValue([]);
   db.getLastSends.mockResolvedValue({});
   db.reachedBefore.mockResolvedValue([]);
+  db.getDailyLabor.mockResolvedValue([]);
+  db.getTypedActuals.mockResolvedValue({});
   sender.configured.mockReturnValue({ sms: true, email: true });
 });
 afterEach(() => now.mockRestore());
@@ -313,6 +315,98 @@ describe('sending targets', () => {
     expect((await get()).body.stores[0].status).toBe('sent');
     db.getLastSends.mockResolvedValue({ '010001': { at: '2026-12-30T01:00:00Z', by: 'coacha' } });
     expect((await get()).body.stores[0].status).toBe('approved');
+  });
+});
+
+describe('post check', () => {
+  // WEEK is 2027-01-05, P1 W2; from the 13th it is over and P1 W1 (Dec 29) is behind it too.
+  const days = (start, sales, pct, n = 7, id = 'S010001') => Array.from({ length: n }, (_, i) => ({
+    storeId: id, day: new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10), sales, pct }));
+  const frs = (weekStart, netSales) => ({ storeId: '010001', weekStart, netSales, of1Pct: 2, crewPct: 20 });
+  const actual = v => request(app).put(`/api/labor/week/${WEEK}/store/010001/actual`).send({ actualLabor: v });
+  beforeEach(() => { now.mockReturnValue(Date.parse('2027-01-13T15:00:00Z')); });
+
+  test('the target is re-worked at actual sales and compared with actual labor', async () => {
+    db.getSalesHistory.mockResolvedValue([frs(WEEK, 12000)]);
+    db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 20));
+    const s = (await get()).body.stores[0];
+    const t = math.target(plan, settings, 12000, 2).total;
+    expect(s.post).toMatchObject({ sales: 12000, target: t, labor: 2100, laborSource: 'hotschedules', hit: 2100 <= t });
+    expect(s.post.diff).toBeCloseTo(t - 2100, 6);
+  });
+
+  test('a labor % stored as a share reads the same as one stored as a percent', async () => {
+    db.getSalesHistory.mockResolvedValue([frs(WEEK, 12000)]);
+    db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 0.2));
+    expect((await get()).body.stores[0].post.labor).toBeCloseTo(2100, 6);
+  });
+
+  test('six days of HotSchedules is not a week: no actual, and it says how many days there are', async () => {
+    db.getSalesHistory.mockResolvedValue([frs(WEEK, 12000)]);
+    db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 20, 6));
+    expect((await get()).body.stores[0].post).toMatchObject({ labor: null, hit: null, diff: null, daysLoaded: 6, laborSource: null });
+  });
+
+  test('before FRS has the week there is no result, never one worked out with zeros', async () => {
+    db.getSalesHistory.mockResolvedValue([]);
+    db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 20));
+    const s = (await get()).body.stores[0];
+    expect(s.post).toMatchObject({ sales: null, target: null, hit: null, labor: 2100 });
+    expect(s.ptd).toBeNull();
+  });
+
+  test('a typed actual wins over HotSchedules', async () => {
+    db.getSalesHistory.mockResolvedValue([frs(WEEK, 12000)]);
+    db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 20));
+    db.getTypedActuals.mockResolvedValue({ [`010001|${WEEK}`]: 2500 });
+    expect((await get()).body.stores[0].post).toMatchObject({ labor: 2500, laborSource: 'typed', hsLabor: 2100 });
+  });
+
+  test('typing an actual: only after the week starts, only in scope, only a number', async () => {
+    expect((await actual(2500)).status).toBe(200);
+    expect(db.saveActual).toHaveBeenCalledWith(WEEK, '010001', 2500, 'coacha');
+    expect((await actual(null)).status).toBe(200);
+    expect((await actual('lots')).status).toBe(400);
+    expect((await request(app).put(`/api/labor/week/${WEEK}/store/010002/actual`).send({ actualLabor: 1 })).status).toBe(403);
+    now.mockReturnValue(Date.parse('2026-12-30T15:00:00Z'));
+    expect((await actual(2500)).status).toBe(409);
+    expect(db.saveActual).toHaveBeenCalledTimes(2);
+  });
+
+  test('the period tally adds up every finished week', async () => {
+    db.getSalesHistory.mockResolvedValue([frs('2026-12-29', 10000), frs(WEEK, 12000)]);
+    db.getDailyLabor.mockResolvedValue([...days('2026-12-29', 1000, 20), ...days(WEEK, 1500, 20)]);
+    const s = (await get()).body.stores[0];
+    expect(s.tally.map(w => w.label)).toEqual(['W1', 'W2']);
+    const t = x => math.target(plan, settings, x, 2).total;
+    expect(s.ptd.weeks).toBe(2);
+    expect(s.ptd.labor).toBeCloseTo(1400 + 2100, 6);
+    expect(s.ptd.diff).toBeCloseTo(t(10000) + t(12000) - 3500, 6);
+  });
+
+  test('the plan freezes the first time a started week is opened, and a frozen plan is what shows', async () => {
+    db.getWeekRows.mockResolvedValue({ '010001': { schedDollars: 2000 } });
+    await get();
+    expect(db.freeze).toHaveBeenCalledWith(WEEK, [expect.objectContaining({ storeId: '010001', forecast: 10000, scheduled: 2000, target: math.target(plan, settings, 10000, 2).total })]);
+    db.getWeekRows.mockResolvedValue({ '010001': { forecast: 99999, frozenAt: 'x', frozen: { forecast: 11000, daasPct: 3, scheduled: 1800, target: 2222 } } });
+    const s = (await get()).body.stores[0];
+    expect(s).toMatchObject({ forecast: 11000, daasPct: 3, scheduled: 1800 });
+    expect(s.target.total).toBe(2222);
+    expect(db.freeze).toHaveBeenLastCalledWith(WEEK, []);
+  });
+
+  test('a week that has not started is not frozen by looking at it, but is by sending it', async () => {
+    now.mockReturnValue(Date.parse('2026-12-30T15:00:00Z'));
+    db.getWeekRows.mockResolvedValue({ '010001': { schedDollars: 2000, approvedAt: '2026-12-29T00:00:00Z', approvedBy: 'coacha' } });
+    db.getContacts.mockResolvedValue([{ id: 2, storeId: '010001', kind: 'email', address: 'store@example.com', label: null, optedOut: false }]);
+    expect((await get()).body.stores[0].post).toBeNull();
+    expect(db.freeze).toHaveBeenLastCalledWith(WEEK, []);
+    await request(app).post(`/api/labor/week/${WEEK}/send`).send({ storeIds: ['010001'] });
+    expect(db.freeze).toHaveBeenCalledWith(WEEK, [expect.objectContaining({ storeId: '010001', forecast: 10000, scheduled: 2000 })]);
+    sender.sendEmail.mockRejectedValue(new Error('down'));
+    db.freeze.mockClear();
+    await request(app).post(`/api/labor/week/${WEEK}/send`).send({ storeIds: ['010001'] });
+    expect(db.freeze.mock.calls.every(c => c[1].length === 0)).toBe(true);
   });
 });
 

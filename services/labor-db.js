@@ -30,6 +30,9 @@ async function initLaborDB() {
     updated_by VARCHAR(50), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (week_start, store_id)
   )`);
+  // Phase 3: the plan as it stood when it went out, and a typed actual.
+  for (const c of ['frozen_at TIMESTAMPTZ', 'frozen_forecast NUMERIC', 'frozen_daas_pct NUMERIC', 'frozen_sched NUMERIC', 'frozen_target NUMERIC', 'actual_labor NUMERIC', 'actual_by VARCHAR(50)'])
+    await p.query(`ALTER TABLE labor_week ADD COLUMN IF NOT EXISTS ${c}`);
   await p.query(`CREATE TABLE IF NOT EXISTS labor_contact (
     id SERIAL PRIMARY KEY, store_id VARCHAR(6) NOT NULL,
     kind VARCHAR(5) NOT NULL, address VARCHAR(200) NOT NULL, label VARCHAR(60),
@@ -112,13 +115,66 @@ async function getWeekRows(weekStart) {
   const p = getPool();
   if (!p) return {};
   const { rows } = await p.query(
-    `SELECT store_id, forecast, daas_pct, sched_dollars, approved_by, approved_at, updated_by FROM labor_week WHERE week_start = $1`, [weekStart]);
+    `SELECT store_id, forecast, daas_pct, sched_dollars, approved_by, approved_at, updated_by,
+            frozen_at, frozen_forecast, frozen_daas_pct, frozen_sched, frozen_target, actual_labor
+     FROM labor_week WHERE week_start = $1`, [weekStart]);
   const out = {};
   for (const r of rows) out[r.store_id] = {
     forecast: num(r.forecast), daasPct: num(r.daas_pct), schedDollars: num(r.sched_dollars),
     approvedBy: r.approved_by, approvedAt: r.approved_at, updatedBy: r.updated_by,
+    frozenAt: r.frozen_at, actualLabor: num(r.actual_labor),
+    frozen: r.frozen_at ? { forecast: num(r.frozen_forecast), daasPct: num(r.frozen_daas_pct), scheduled: num(r.frozen_sched), target: num(r.frozen_target) } : null,
   };
   return out;
+}
+
+// Keep the plan as it stands now. A store already frozen is left alone, so the
+// first snapshot is the one the post check is held to.
+async function freeze(weekStart, rows) {
+  const p = getPool();
+  if (!p || !rows.length) return;
+  const col = k => rows.map(r => r[k] ?? null);
+  await p.query(
+    `INSERT INTO labor_week (week_start, store_id, frozen_at, frozen_forecast, frozen_daas_pct, frozen_sched, frozen_target)
+     SELECT $1::date, s, NOW(), f, d, x, t FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::numeric[], $6::numeric[]) AS u(s, f, d, x, t)
+     ON CONFLICT (week_start, store_id) DO UPDATE SET
+       frozen_at = EXCLUDED.frozen_at, frozen_forecast = EXCLUDED.frozen_forecast, frozen_daas_pct = EXCLUDED.frozen_daas_pct,
+       frozen_sched = EXCLUDED.frozen_sched, frozen_target = EXCLUDED.frozen_target
+     WHERE labor_week.frozen_at IS NULL`,
+    [weekStart, col('storeId'), col('forecast'), col('daasPct'), col('scheduled'), col('target')]);
+}
+
+// A typed actual wins over the HotSchedules figure; null goes back to it.
+async function saveActual(weekStart, storeId, value, by) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(
+    `INSERT INTO labor_week (week_start, store_id, actual_labor, actual_by) VALUES ($1, $2, $3::numeric, $4::varchar)
+     ON CONFLICT (week_start, store_id) DO UPDATE SET actual_labor = EXCLUDED.actual_labor, actual_by = EXCLUDED.actual_by`,
+    [weekStart, storeId, value, by]);
+}
+
+// Typed actuals across a run of weeks, for the period tally.
+async function getTypedActuals(fromWeek, toWeek) {
+  const p = getPool();
+  if (!p) return {};
+  const { rows } = await p.query(
+    `SELECT store_id, ${D('week_start')} AS week_start, actual_labor FROM labor_week
+     WHERE week_start BETWEEN $1 AND $2 AND actual_labor IS NOT NULL`, [fromWeek, toWeek]);
+  const out = {};
+  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = num(r.actual_labor);
+  return out;
+}
+
+// HotSchedules' daily labor % and sales, as the daily business summary stored them.
+// Store ids come back as that table has them; the caller puts them in one form.
+async function getDailyLabor(fromDay, toDay) {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT store_id, ${D('metric_date')} AS day, net_sales_day, act_labor_pct_day FROM intel_dbs_metrics
+     WHERE metric_date BETWEEN $1 AND $2`, [fromDay, toDay]);
+  return rows.map(r => ({ storeId: r.store_id, day: r.day, sales: num(r.net_sales_day), pct: num(r.act_labor_pct_day) }));
 }
 
 // undefined leaves a number alone; null clears it back to the suggestion. Any
@@ -134,7 +190,8 @@ async function saveWeekRow(weekStart, storeId, { forecast, daasPct, schedDollars
        forecast      = CASE WHEN $6::boolean THEN EXCLUDED.forecast      ELSE labor_week.forecast END,
        daas_pct      = CASE WHEN $7::boolean THEN EXCLUDED.daas_pct      ELSE labor_week.daas_pct END,
        sched_dollars = CASE WHEN $8::boolean THEN EXCLUDED.sched_dollars ELSE labor_week.sched_dollars END,
-       approved_by = NULL, approved_at = NULL, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+       approved_by = NULL, approved_at = NULL, updated_by = EXCLUDED.updated_by, updated_at = NOW(),
+       frozen_at = NULL, frozen_forecast = NULL, frozen_daas_pct = NULL, frozen_sched = NULL, frozen_target = NULL`,
     [weekStart, storeId, forecast ?? null, daasPct ?? null, schedDollars ?? null, has(forecast), has(daasPct), has(schedDollars), by]);
 }
 
@@ -237,5 +294,6 @@ async function reachedBefore(addresses) {
 module.exports = {
   getContacts, getContact, addContact, removeContact, markOptedOut, logSend, getLastSends, reachedBefore,
   initLaborDB, savePlan, getPlan, getPlanPeriods, saveSettings, getSettings, latestSettings,
+  freeze, saveActual, getTypedActuals, getDailyLabor,
   getWeekRows, saveWeekRow, setApproved, getSalesHistory,
 };

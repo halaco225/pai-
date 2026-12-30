@@ -50,6 +50,7 @@
   .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 3px 0; color: var(--text-secondary); }
   .kv span:last-child { color: var(--text-primary); }
   .kv.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 7px; font-weight: 800; color: var(--text-primary); }
+  [hidden] { display: none !important; } /* .btn sets display, which would otherwise win */
   .notdone { margin-bottom: 16px; }
   .msg { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
   .msg .who { display: flex; gap: 8px; align-items: center; font-weight: 700; }
@@ -268,6 +269,73 @@
     return [reset, input];
   }
 
+  // ── After the week starts the table becomes the post check: did they hit it.
+  const overUnder = d => `${money(Math.abs(d))} ${d >= 0 ? 'under' : 'over'}`;
+  function postPill(p) {
+    if (p.sales == null) return el('span', { class: 'pill wait' }, 'Waiting for FRS');
+    if (p.target == null) return el('span', { class: 'pill wait' }, 'No target');
+    if (p.labor == null) return el('span', { class: 'pill wait' }, 'Needs actual labor');
+    return el('span', { class: 'pill ' + (p.hit ? 'ok' : 'bad') }, overUnder(p.diff));
+  }
+  function actualField(s) {
+    const p = s.post, name = s.storeName || s.storeId, typed = p.laborSource === 'typed';
+    const set = v => write(() => send('PUT', base(s.storeId) + '/actual', { actualLabor: v }));
+    return [
+      typed && el('button', { class: 'reset', title: 'Go back to the HotSchedules number', 'aria-label': `Reset actual labor for ${name}`,
+        onclick: e => { e.stopPropagation(); set(null); } }, '↺'),
+      el('input', {
+        type: 'text', inputMode: 'decimal', class: typed ? 'edited' : '', placeholder: 'enter', 'aria-label': `${name} actual labor`,
+        value: p.labor == null ? '' : Math.round(p.labor).toLocaleString(),
+        onclick: e => e.stopPropagation(),
+        onchange: e => {
+          const v = parse(e.target.value);
+          if (v !== null && !(v >= 0)) { showError('Actual labor must be a number'); render(); return; }
+          set(v);
+        },
+      }),
+      el('span', { class: 'sub' }, typed ? 'typed' : p.laborSource ? 'from HotSchedules' : `HotSchedules: ${p.daysLoaded} of 7 days`),
+    ];
+  }
+  function postRow(s) {
+    const p = s.post;
+    return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
+      el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, s.storeId)),
+      el('td', { 'data-l': 'Actual sales' }, el('span', null, el('span', { class: 'big' }, money(p.sales)), el('span', { class: 'sub' }, s.forecast != null ? 'forecast ' + money(s.forecast) : ''))),
+      el('td', { 'data-l': 'Target at actual sales' }, el('span', null, el('span', { class: 'big' }, money(p.target)), el('span', { class: 'sub' }, pct(p.target, p.sales)))),
+      el('td', { 'data-l': 'Actual labor' }, el('span', null, actualField(s))),
+      el('td', { 'data-l': 'vs target' }, postPill(p)),
+      el('td', { 'data-l': 'Planned' }, el('span', null, money(s.target && s.target.total), el('span', { class: 'sub' }, s.scheduled != null ? 'scheduled ' + money(s.scheduled) : 'no schedule entered'))));
+  }
+  const hits = list => { const done = list.filter(s => s.post.hit != null); return { done: done.length, hit: done.filter(s => s.post.hit).length }; };
+
+  function renderPost(stores) {
+    const tile = (k, v, s) => el('div', { class: 'tile' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 's' }, s));
+    const done = stores.filter(s => s.post.hit != null), sum = k => done.reduce((n, s) => n + s.post[k], 0);
+    const withSales = stores.filter(s => s.post.sales != null);
+    const sales = withSales.reduce((n, s) => n + s.post.sales, 0), fc = withSales.reduce((n, s) => n + (s.forecast || 0), 0);
+    const h = hits(stores);
+    $('tiles').replaceChildren(
+      tile('Actual sales', withSales.length ? money(sales) : '—', withSales.length ? `forecast was ${money(fc)}` : 'FRS has not loaded this week yet'),
+      tile('Target at actual sales', done.length ? money(sum('target')) : '—', done.length ? pct(sum('target'), sum('sales')) + ' of sales' : ''),
+      tile('Actual labor', done.length ? money(sum('labor')) : '—', done.length ? overUnder(sum('diff')) + ' target' : 'nothing to compare yet'),
+      tile('Hit target', `${h.hit} of ${stores.length}`, h.done < stores.length ? `${stores.length - h.done} still waiting on numbers` : 'every store is in'));
+
+    const coaches = [...new Set(stores.map(s => s.areaCoach || 'No area coach'))].sort();
+    $('notDone').replaceChildren();
+    $('head').replaceChildren(el('tr', null, ['Store', 'Actual sales', 'Target at actual sales', 'Actual labor', 'vs target', 'Planned'].map(x => el('th', null, x))));
+    const body = [];
+    for (const c of coaches) {
+      const mine = stores.filter(s => (s.areaCoach || 'No area coach') === c);
+      if (coaches.length > 1) {
+        const m = hits(mine);
+        body.push(el('tr', { class: 'coach' }, el('td', { colSpan: 6 }, `${c} · ${mine.length} stores · hit target ${m.hit} of ${m.done}${m.done < mine.length ? ` · ${mine.length - m.done} waiting` : ''}`)));
+      }
+      body.push(...mine.map(postRow));
+    }
+    $('body').replaceChildren(...body);
+    renderPanel();
+  }
+
   function row(s) {
     const t = s.target;
     return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
@@ -305,9 +373,11 @@
 
     const notes = [];
     if (!data.planLoaded) notes.push(`No labor plan is loaded for P${w.period} ${w.year}, so there are no targets yet. ${data.canUpload ? 'Upload it with the button above.' : 'Your RDO uploads it once a quarter.'}`);
-    if (!data.editable) notes.push('This week has started, so its plan can no longer be changed.');
+    if (data.started) notes.push('This week has started, so its plan is locked. Each store is checked against the target for the sales it actually did, once FRS has the week.');
     if (!stores.length) notes.push('No stores are assigned to you.');
     $('notes').replaceChildren(...notes.map(n => el('p', { class: 'note' }, n)));
+
+    if (data.started) { renderPost(stores); return; }
 
     const a = totals(stores);
     // Compare like with like: only stores that have a schedule count toward over/under.
@@ -369,6 +439,10 @@
         el('div', null, el('h3', null, 'If sales come in at'),
           s.ladder.length ? s.ladder.map(r => kv(money(r.sales), money(r.target), r.sales === s.forecast)) : el('p', { class: 'kv' }, '—')),
         el('div', null, el('h3', null, 'Why this forecast'), why),
+        s.tally.length ? el('div', null, el('h3', null, `P${data.week.period} so far`),
+          s.tally.map(w => kv(w.label, w.diff == null ? (w.sales == null ? 'waiting for FRS' : 'needs actual labor') : overUnder(w.diff))),
+          s.ptd ? kv('Period to date', overUnder(s.ptd.diff), true) : null,
+          s.ptd ? kv(`Labor ${money(s.ptd.labor)} on a target of`, money(s.ptd.target)) : null) : null,
         el('div', null, el('h3', null, 'Who gets the target'), contactsBox(s)))));
   }
 
