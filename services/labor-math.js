@@ -73,4 +73,17 @@ function post(plan, settings, frs, labor) {
   return { sales: frs.netSales, daasPct, target: t ? t.total : null, labor: ok(labor) ? labor : null, diff, hit: diff == null ? null : diff >= 0 };
 }
 
-module.exports = { target, ladder, suggest, status, actualLabor, post };
+// Mid-week: labor so far against the target's share of sales so far. The week is
+// projected from the days in hand, so a slow Tuesday reads a little harsh and a
+// big weekend a little kind; it is a pace, not a result.
+function pace(plan, settings, days, daasPct) {
+  const good = (days || []).filter(d => ok(d.sales) && ok(d.pct) && d.sales > 0 && d.pct > 0);
+  if (!good.length || good.length >= 7) return null;
+  const sales = good.reduce((n, d) => n + d.sales, 0), labor = good.reduce((n, d) => n + d.sales * share(d.pct), 0);
+  const projected = sales / good.length * 7, t = target(plan, settings, projected, daasPct);
+  if (!t) return null;
+  const targetShare = t.total / projected;
+  return { days: good.length, sales, labor, laborPct: labor / sales * 100, targetPct: targetShare * 100, diff: targetShare * sales - labor };
+}
+
+module.exports = { target, ladder, suggest, status, actualLabor, post, pace };

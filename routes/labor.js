@@ -43,6 +43,26 @@ function inPilot(store) {
   return !regions.length || regions.includes(String((store && store.region_coach) || '').trim().toLowerCase());
 }
 
+// FRS Review can carry a "Labor Checker" column for a period, which coaches used
+// to fill in by hand. Where it exists, the post result fills it: Yes/No, dollars
+// under (minus is over), or words, by the column's type. A typed cell is left alone.
+async function fillChecker(week, stores) {
+  const col = (await frsDb.getMetrics(week.year, week.period)).find(m => m.inputType && /labor\s*check/i.test(m.label));
+  const done = stores.filter(s => s.post && s.post.hit != null);
+  if (!col || !done.length) return;
+  const values = await frsDb.getValues(week.weekStart), out = [];
+  for (const s of done) {
+    const row = values.find(v => v.rowType === 'store' && v.storeId === s.storeId);
+    const cell = values.find(v => v.storeId === s.storeId && v.metricKey === col.metricKey);
+    if (!row || (cell && cell.source === 'manual' && (cell.num != null || cell.text))) continue;
+    const d = Math.round(s.post.diff), words = `$${Math.abs(d).toLocaleString('en-US')} ${d >= 0 ? 'under' : 'over'}`;
+    const v = col.inputType === 'yesno' ? { num: null, text: s.post.hit ? 'Yes' : 'No' } : col.inputType === 'number' ? { num: d, text: null } : { num: null, text: words };
+    if (cell && cell.num === v.num && (cell.text || null) === v.text) continue;
+    out.push({ rowType: 'store', rowKey: row.rowKey, storeId: s.storeId, rowOrder: row.rowOrder, metricKey: col.metricKey, ...v, source: 'labor' });
+  }
+  if (out.length) await frsDb.upsertValues(week.weekStart, out);
+}
+
 // Everything the page shows for one week, for the stores this user may see.
 async function build(user, week) {
   const a = await frsDb.getAssignments();
@@ -69,7 +89,7 @@ async function build(user, week) {
   for (let w = week; started && w && w.year === week.year && w.period === week.period; w = weekFromDate(shift(w.weekStart, -7))) periodWeeks.unshift(w);
   const first = started ? periodWeeks[0].weekStart : null;
   const [actuals, daily, typed] = started ? await Promise.all([
-    db.getSalesHistory(ids, first, week.weekStart), db.getDailyLabor(first, week.weekEnd), db.getTypedActuals(first, week.weekStart),
+    db.getSalesHistory(ids, first, week.weekStart), db.getDailyLabor(first, week.weekEnd), db.getPeriodRows(first, week.weekStart),
   ]) : [[], [], {}];
   const dailyBy = new Map();
   for (const d of daily) {
@@ -77,6 +97,10 @@ async function build(user, week) {
     if (k) dailyBy.set(k, [...(dailyBy.get(k) || []), d]);
   }
   const toFreeze = [];
+  // Still running: pace it. Weeks left in the period: what it takes to finish on target.
+  const running = started && today() <= week.weekEnd;
+  let weeksLeft = 0;
+  for (let w = weekFromDate(shift(week.weekStart, 7)); w && w.year === week.year && w.period === week.period; w = weekFromDate(shift(w.weekStart, 7))) weeksLeft++;
 
   const stores = ids.map(id => {
     const p = plan[id] || null, row = saved[id] || {}, fz = row.frozen || null;
@@ -95,14 +119,18 @@ async function build(user, week) {
     if (t && fz && fz.target != null) t.total = fz.target;
     if (started && !fz) toFreeze.push({ storeId: id, forecast, daasPct, scheduled, target: t ? t.total : null });
     const tally = periodWeeks.map(w => {
-      const k = `${id}|${w.weekStart}`, hs = math.actualLabor(dailyBy.get(k)), typedV = typed[k] ?? null;
+      const k = `${id}|${w.weekStart}`, hs = math.actualLabor(dailyBy.get(k)), typedV = (typed[k] || {}).actualLabor ?? null;
+      const planned = w.weekStart === week.weekStart ? forecast : (typed[k] || {}).forecast ?? null;
       const labor = typedV ?? hs.dollars;
       const r = math.post(p, settings, actuals.find(h => h.storeId === id && h.weekStart === w.weekStart), labor)
         || { sales: null, daasPct: null, target: null, labor, diff: null, hit: null };
-      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, laborSource: typedV != null ? 'typed' : hs.dollars != null ? 'hotschedules' : null, hsLabor: hs.dollars, daysLoaded: hs.days };
+      return { weekStart: w.weekStart, label: `W${w.week}`, ...r, forecast: planned, laborSource: typedV != null ? 'typed' : hs.dollars != null ? 'hotschedules' : null, hsLabor: hs.dollars, daysLoaded: hs.days };
     });
     const done = tally.filter(w => w.diff != null);
     const sum = k => done.reduce((n, w) => n + w[k], 0);
+    // Forecast against what sales really were, over every week that has both.
+    const both = tally.filter(w => w.sales != null && w.forecast != null);
+    const fc = both.reduce((n, w) => n + w.forecast, 0), sold = both.reduce((n, w) => n + w.sales, 0);
     const sent = sends[id] || null;
     let status = math.status({ target: t && t.total, scheduled, approvedAt: row.approvedAt });
     // Sent only counts while what was sent is still what is approved.
@@ -116,6 +144,8 @@ async function build(user, week) {
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
       scheduled, target: t, why,
       post: tally.length ? tally[tally.length - 1] : null, tally,
+      accuracy: both.length ? { weeks: both.length, forecast: fc, sales: sold, pct: (fc / sold - 1) * 100 } : null,
+      pace: running ? math.pace(p, settings, dailyBy.get(`${id}|${week.weekStart}`), daasPct) : null,
       ptd: done.length ? { weeks: done.length, sales: sum('sales'), target: sum('target'), labor: sum('labor'), diff: sum('diff') } : null,
       ladder: t ? math.ladder(p, settings, forecast, daasPct) : [],
       status, approvedBy: row.approvedBy || null, approvedAt: row.approvedAt || null,
@@ -125,9 +155,10 @@ async function build(user, week) {
   });
 
   await db.freeze(week.weekStart, toFreeze);
+  if (started) await fillChecker(week, stores).catch(e => console.error('[LABOR] Labor Checker column not filled:', e.message));
 
   const out = {
-    week, editable: !started, started, canUpload: access.canUpload(user),
+    week, editable: !started, started, running, weeksLeft, canUpload: access.canUpload(user),
     // Targets can go out until the week is over.
     canSend: today() <= week.weekEnd, channels: sender.configured(),
     prev: (weekFromDate(shift(week.weekStart, -7)) || {}).weekStart || null,

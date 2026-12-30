@@ -154,15 +154,15 @@ async function saveActual(weekStart, storeId, value, by) {
     [weekStart, storeId, value, by]);
 }
 
-// Typed actuals across a run of weeks, for the period tally.
-async function getTypedActuals(fromWeek, toWeek) {
+// Typed actuals and the forecast each plan went out with, across a run of weeks.
+async function getPeriodRows(fromWeek, toWeek) {
   const p = getPool();
   if (!p) return {};
   const { rows } = await p.query(
-    `SELECT store_id, ${D('week_start')} AS week_start, actual_labor FROM labor_week
-     WHERE week_start BETWEEN $1 AND $2 AND actual_labor IS NOT NULL`, [fromWeek, toWeek]);
+    `SELECT store_id, ${D('week_start')} AS week_start, actual_labor, frozen_forecast FROM labor_week
+     WHERE week_start BETWEEN $1 AND $2 AND (actual_labor IS NOT NULL OR frozen_forecast IS NOT NULL)`, [fromWeek, toWeek]);
   const out = {};
-  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = num(r.actual_labor);
+  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = { actualLabor: num(r.actual_labor), forecast: num(r.frozen_forecast) };
   return out;
 }
 
@@ -294,6 +294,6 @@ async function reachedBefore(addresses) {
 module.exports = {
   getContacts, getContact, addContact, removeContact, markOptedOut, logSend, getLastSends, reachedBefore,
   initLaborDB, savePlan, getPlan, getPlanPeriods, saveSettings, getSettings, latestSettings,
-  freeze, saveActual, getTypedActuals, getDailyLabor,
+  freeze, saveActual, getPeriodRows, getDailyLabor,
   getWeekRows, saveWeekRow, setApproved, getSalesHistory,
 };

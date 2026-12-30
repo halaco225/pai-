@@ -57,7 +57,9 @@ beforeEach(() => {
   db.getLastSends.mockResolvedValue({});
   db.reachedBefore.mockResolvedValue([]);
   db.getDailyLabor.mockResolvedValue([]);
-  db.getTypedActuals.mockResolvedValue({});
+  db.getPeriodRows.mockResolvedValue({});
+  frsDb.getMetrics.mockResolvedValue([]);
+  frsDb.getValues.mockResolvedValue([]);
   sender.configured.mockReturnValue({ sms: true, email: true });
 });
 afterEach(() => now.mockRestore());
@@ -358,7 +360,7 @@ describe('post check', () => {
   test('a typed actual wins over HotSchedules', async () => {
     db.getSalesHistory.mockResolvedValue([frs(WEEK, 12000)]);
     db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 20));
-    db.getTypedActuals.mockResolvedValue({ [`010001|${WEEK}`]: 2500 });
+    db.getPeriodRows.mockResolvedValue({ [`010001|${WEEK}`]: { actualLabor: 2500, forecast: null } });
     expect((await get()).body.stores[0].post).toMatchObject({ labor: 2500, laborSource: 'typed', hsLabor: 2100 });
   });
 
@@ -382,6 +384,67 @@ describe('post check', () => {
     expect(s.ptd.weeks).toBe(2);
     expect(s.ptd.labor).toBeCloseTo(1400 + 2100, 6);
     expect(s.ptd.diff).toBeCloseTo(t(10000) + t(12000) - 3500, 6);
+  });
+
+  test('forecast accuracy covers every week with a forecast and a result', async () => {
+    db.getSalesHistory.mockResolvedValue([frs('2026-12-29', 10000), frs(WEEK, 12000)]);
+    db.getPeriodRows.mockResolvedValue({ '010001|2026-12-29': { actualLabor: null, forecast: 12500 } });
+    const s = (await get()).body.stores[0];
+    // This week's forecast is whatever the page shows; last week's is the one it went out with.
+    expect(s.accuracy).toMatchObject({ weeks: 2, forecast: 12500 + s.forecast, sales: 22000 });
+    expect(s.accuracy.pct).toBeCloseTo(((12500 + s.forecast) / 22000 - 1) * 100, 6);
+  });
+
+  test('a running week is paced from the days in hand; a finished one is not', async () => {
+    now.mockReturnValue(Date.parse('2027-01-08T15:00:00Z'));
+    db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 30, 3));
+    const r = (await get()).body;
+    const share = math.target(plan, settings, 10500, 2).total / 10500;
+    expect(r.running).toBe(true);
+    expect(r.stores[0].pace).toMatchObject({ days: 3, sales: 4500, labor: 1350 });
+    expect(r.stores[0].pace.diff).toBeCloseTo(share * 4500 - 1350, 6);
+    now.mockReturnValue(Date.parse('2027-01-13T15:00:00Z'));
+    expect((await get()).body.stores[0].pace).toBeNull();
+  });
+
+  test('weeks left in the period come back, for finishing on target', async () => {
+    expect((await get()).body.weeksLeft).toBe(2);
+  });
+
+  describe('the FRS Labor Checker column', () => {
+    const col = inputType => ({ metricKey: 'p_2027_1_labor_checker', label: 'Labor Checker', inputType });
+    const rowCell = { rowType: 'store', rowKey: '010001 Store One', storeId: '010001', rowOrder: 3, metricKey: 'net_sales', num: 12000, source: 'frs' };
+    beforeEach(() => {
+      db.getSalesHistory.mockResolvedValue([frs(WEEK, 12000)]);
+      db.getDailyLabor.mockResolvedValue(days(WEEK, 1500, 20));
+      frsDb.getValues.mockResolvedValue([rowCell]);
+    });
+    const diff = () => Math.round(math.target(plan, settings, 12000, 2).total - 2100);
+
+    test('is filled from the post result, in the form the column takes', async () => {
+      for (const [type, want] of [['yesno', { num: null, text: diff() >= 0 ? 'Yes' : 'No' }], ['number', { num: diff(), text: null }]]) {
+        frsDb.upsertValues.mockClear();
+        frsDb.getMetrics.mockResolvedValue([col(type)]);
+        await get();
+        expect(frsDb.upsertValues).toHaveBeenCalledWith(WEEK, [{ rowType: 'store', rowKey: '010001 Store One', storeId: '010001', rowOrder: 3, metricKey: 'p_2027_1_labor_checker', ...want, source: 'labor' }]);
+      }
+    });
+
+    test('is left alone when a person typed it, when nothing changed, and when there is no such column', async () => {
+      frsDb.getMetrics.mockResolvedValue([col('number')]);
+      frsDb.getValues.mockResolvedValue([rowCell, { ...rowCell, metricKey: 'p_2027_1_labor_checker', num: 5, text: null, source: 'manual' }]);
+      await get();
+      frsDb.getValues.mockResolvedValue([rowCell, { ...rowCell, metricKey: 'p_2027_1_labor_checker', num: diff(), text: null, source: 'labor' }]);
+      await get();
+      frsDb.getMetrics.mockResolvedValue([{ metricKey: 'net_sales', label: 'Labor Checker', inputType: null }]);
+      await get();
+      expect(frsDb.upsertValues).not.toHaveBeenCalled();
+    });
+
+    test('a failure there never breaks the Labor page', async () => {
+      frsDb.getMetrics.mockRejectedValue(new Error('down'));
+      expect((await get()).status).toBe(200);
+    });
   });
 
   test('the plan freezes the first time a started week is opened, and a frozen plan is what shows', async () => {

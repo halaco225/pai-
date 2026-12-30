@@ -271,7 +271,9 @@
 
   // ── After the week starts the table becomes the post check: did they hit it.
   const overUnder = d => `${money(Math.abs(d))} ${d >= 0 ? 'under' : 'over'}`;
-  function postPill(p) {
+  function postPill(s) {
+    const p = s.post;
+    if (p.sales == null && s.pace) return el('span', { class: 'pill ' + (s.pace.diff >= 0 ? 'ok' : 'bad'), title: `Labor ${s.pace.laborPct.toFixed(1)}% against a target of ${s.pace.targetPct.toFixed(1)}%, ${s.pace.days} days in` }, 'pacing ' + overUnder(s.pace.diff));
     if (p.sales == null) return el('span', { class: 'pill wait' }, 'Waiting for FRS');
     if (p.target == null) return el('span', { class: 'pill wait' }, 'No target');
     if (p.labor == null) return el('span', { class: 'pill wait' }, 'Needs actual labor');
@@ -303,10 +305,16 @@
       el('td', { 'data-l': 'Actual sales' }, el('span', null, el('span', { class: 'big' }, money(p.sales)), el('span', { class: 'sub' }, s.forecast != null ? 'forecast ' + money(s.forecast) : ''))),
       el('td', { 'data-l': 'Target at actual sales' }, el('span', null, el('span', { class: 'big' }, money(p.target)), el('span', { class: 'sub' }, pct(p.target, p.sales)))),
       el('td', { 'data-l': 'Actual labor' }, el('span', null, actualField(s))),
-      el('td', { 'data-l': 'vs target' }, postPill(p)),
+      el('td', { 'data-l': 'vs target' }, postPill(s)),
       el('td', { 'data-l': 'Planned' }, el('span', null, money(s.target && s.target.total), el('span', { class: 'sub' }, s.scheduled != null ? 'scheduled ' + money(s.scheduled) : 'no schedule entered'))));
   }
   const hits = list => { const done = list.filter(s => s.post.hit != null); return { done: done.length, hit: done.filter(s => s.post.hit).length }; };
+  // "3.2% high": the forecast against what sales really were. High forecasts inflate targets.
+  const offBy = p => (Math.abs(p) < 0.05 ? 'on the nose' : `${Math.abs(p).toFixed(1)}% ${p > 0 ? 'high' : 'low'}`);
+  const accuracyOf = list => {
+    const a = list.map(s => s.accuracy).filter(Boolean), f = a.reduce((n, x) => n + x.forecast, 0), v = a.reduce((n, x) => n + x.sales, 0);
+    return v > 0 ? (f / v - 1) * 100 : null;
+  };
 
   function renderPost(stores) {
     const tile = (k, v, s) => el('div', { class: 'tile' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 's' }, s));
@@ -318,7 +326,9 @@
       tile('Actual sales', withSales.length ? money(sales) : '—', withSales.length ? `forecast was ${money(fc)}` : 'FRS has not loaded this week yet'),
       tile('Target at actual sales', done.length ? money(sum('target')) : '—', done.length ? pct(sum('target'), sum('sales')) + ' of sales' : ''),
       tile('Actual labor', done.length ? money(sum('labor')) : '—', done.length ? overUnder(sum('diff')) + ' target' : 'nothing to compare yet'),
-      tile('Hit target', `${h.hit} of ${stores.length}`, h.done < stores.length ? `${stores.length - h.done} still waiting on numbers` : 'every store is in'));
+      data.running
+        ? (paced => tile('On pace', paced.length ? `${paced.filter(s => s.pace.diff >= 0).length} of ${paced.length}` : '—', paced.length ? 'week to date, from HotSchedules' : 'no HotSchedules days in yet'))(stores.filter(s => s.pace))
+        : tile('Hit target', `${h.hit} of ${stores.length}`, h.done < stores.length ? `${stores.length - h.done} still waiting on numbers` : 'every store is in'));
 
     const coaches = [...new Set(stores.map(s => s.areaCoach || 'No area coach'))].sort();
     $('notDone').replaceChildren();
@@ -327,8 +337,8 @@
     for (const c of coaches) {
       const mine = stores.filter(s => (s.areaCoach || 'No area coach') === c);
       if (coaches.length > 1) {
-        const m = hits(mine);
-        body.push(el('tr', { class: 'coach' }, el('td', { colSpan: 6 }, `${c} · ${mine.length} stores · hit target ${m.hit} of ${m.done}${m.done < mine.length ? ` · ${mine.length - m.done} waiting` : ''}`)));
+        const m = hits(mine), acc = accuracyOf(mine);
+        body.push(el('tr', { class: 'coach' }, el('td', { colSpan: 6 }, `${c} · ${mine.length} stores${m.done ? ` · hit target ${m.hit} of ${m.done}` : ''}${m.done < mine.length ? ` · ${mine.length - m.done} waiting` : ''}${acc == null ? '' : ` · forecasts this period ${offBy(acc)}`}`)));
       }
       body.push(...mine.map(postRow));
     }
@@ -442,7 +452,12 @@
         s.tally.length ? el('div', null, el('h3', null, `P${data.week.period} so far`),
           s.tally.map(w => kv(w.label, w.diff == null ? (w.sales == null ? 'waiting for FRS' : 'needs actual labor') : overUnder(w.diff))),
           s.ptd ? kv('Period to date', overUnder(s.ptd.diff), true) : null,
-          s.ptd ? kv(`Labor ${money(s.ptd.labor)} on a target of`, money(s.ptd.target)) : null) : null,
+          s.ptd ? kv(`Labor ${money(s.ptd.labor)} on a target of`, money(s.ptd.target)) : null,
+          s.ptd && data.weeksLeft ? (s.ptd.diff < 0
+            ? kv('To finish on target', `${money(-s.ptd.diff / data.weeksLeft)} under in each of the ${data.weeksLeft} ${data.weeksLeft === 1 ? 'week' : 'weeks'} left`)
+            : kv('In hand', `${money(s.ptd.diff)} with ${data.weeksLeft} ${data.weeksLeft === 1 ? 'week' : 'weeks'} left`)) : null,
+          s.pace ? kv(`This week, ${s.pace.days} ${s.pace.days === 1 ? 'day' : 'days'} in`, `labor ${s.pace.laborPct.toFixed(1)}% · target ${s.pace.targetPct.toFixed(1)}%`) : null,
+          s.accuracy ? kv(`Forecast vs actual sales, ${s.accuracy.weeks} ${s.accuracy.weeks === 1 ? 'week' : 'weeks'}`, offBy(s.accuracy.pct)) : null) : null,
         el('div', null, el('h3', null, 'Who gets the target'), contactsBox(s)))));
   }
 

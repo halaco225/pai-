@@ -26,7 +26,7 @@ const DAY = 86400000;
 
 const fake = (id, exports) => { require.cache[require.resolve(id)] = { id, filename: id, loaded: true, exports }; };
 fake('../middleware/auth', { requireAuth: (req, res, next) => { req.session = { user }; next(); } });
-fake('../services/frs-db', { getAssignments: async () => assignments });
+fake('../services/frs-db', { getAssignments: async () => assignments, getMetrics: async () => [], getValues: async () => [], upsertValues: async () => {} });
 fake('../services/frs-pull', { easternDay: d => d.toISOString().slice(0, 10) });
 // The demo never sends anything: the senders are stand-ins that only log.
 const realSend = require('../services/labor-send');
@@ -48,8 +48,8 @@ fake('../services/labor-db', {
   reachedBefore: async a => [...new Set(sends.filter(s => s.ok && a.includes(s.address)).map(s => s.address))],
   freeze: async (w, rows) => { for (const r of rows) { const x = ((weeks[w] = weeks[w] || {})[r.storeId] = weeks[w][r.storeId] || {}); if (!x.frozenAt) Object.assign(x, { frozenAt: new Date().toISOString(), frozen: { forecast: r.forecast, daasPct: r.daasPct, scheduled: r.scheduled, target: r.target } }); } },
   saveActual: async (w, id, v) => { ((weeks[w] = weeks[w] || {})[id] = weeks[w][id] || {}).actualLabor = v; },
-  getTypedActuals: async (from, to) => Object.fromEntries(Object.entries(weeks).filter(([w]) => w >= from && w <= to)
-    .flatMap(([w, rows]) => Object.entries(rows).filter(([, r]) => r.actualLabor != null).map(([id, r]) => [`${id}|${w}`, r.actualLabor]))),
+  getPeriodRows: async (from, to) => Object.fromEntries(Object.entries(weeks).filter(([w]) => w >= from && w <= to)
+    .flatMap(([w, rows]) => Object.entries(rows).map(([id, r]) => [`${id}|${w}`, { actualLabor: r.actualLabor ?? null, forecast: r.frozen ? r.frozen.forecast : null }]))),
   // Every past day has a made-up HotSchedules figure, except Store Six, which has none.
   getDailyLabor: async (from, to) => {
     const out = [], today = new Date().toISOString().slice(0, 10);
@@ -77,6 +77,7 @@ fake('../services/labor-db', {
       if (!ids.includes(id) || !sales) continue;
       let k = 0;
       for (let t = Date.parse(from); t <= Date.parse(to); t += 7 * DAY, k++) {
+        if (t + 7 * DAY > Date.now()) continue; // FRS only has weeks that are over
         out.push({ storeId: id, weekStart: new Date(t).toISOString().slice(0, 10), netSales: sales * (0.97 + 0.02 * k), of1Pct: daas, crewPct: 17 });
       }
     }
