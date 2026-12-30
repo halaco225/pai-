@@ -38,6 +38,11 @@ const USER_ROSTER = [
     no_tracker: true, must_change: true,
     scope: { type: 'rdo', rc_name: 'Harold Lacoste', vp: 'Matt Hester',
       area_coaches: ['Darian Spikes','Ebony Simmons','Jadon McNeil','Jorge Garcia','Marc Gannon','Michelle Meehan'] } },
+  // Same region scope as Harold Lacoste, on the same terms as Jillian Buhler.
+  { username: 'cdoescher', email: 'cdoescher@ayvazpizza.com', name: 'Chad Doescher', role: 'rdo',
+    admin: true, must_change: true,
+    scope: { type: 'rdo', rc_name: 'Harold Lacoste', vp: 'Matt Hester',
+      area_coaches: ['Darian Spikes','Ebony Simmons','Jadon McNeil','Jorge Garcia','Marc Gannon','Michelle Meehan'] } },
   { username: 'parnwine', email: 'parnwine@ayvazpizza.com', name: 'Preston Arnwine', role: 'rdo',
     scope: { type: 'rdo', rc_name: 'Preston Arnwine', vp: 'Matt Hester',
       area_coaches: ['Emmanuel Boateng','Erin Pizzo','Jason McNeal','Russell Kowalczyk','Stepfen White'] } },
