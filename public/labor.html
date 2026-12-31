@@ -484,7 +484,7 @@
       el('div', { class: 'cols' },
         el('div', null, el('h3', null, 'Labor breakdown'), build),
         el('div', null, el('h3', null, 'If sales come in at'),
-          s.ladder.length ? s.ladder.map(r => kv(money(r.sales), money(r.target), r.sales === s.forecast)) : el('p', { class: 'kv' }, '—')),
+          s.ladder.length ? s.ladder.map(r => kv(money(r.sales), `${money(r.target)} · ${pct(r.target, r.sales)}`, r.sales === s.forecast)) : el('p', { class: 'kv' }, '—')),
         el('div', null, el('h3', null, 'By role'), roleBox(s)),
         s.days.length ? el('div', null, el('h3', null, 'Day by day'),
           s.days.map(d => kv(`${dayName(d.day)} · ${money(d.sales)} sales`, `${money(d.labor)} · ${d.pct.toFixed(1)}%`)),
