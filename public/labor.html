@@ -289,7 +289,7 @@
     // Once sales are in, the target is the one for those sales; until then, the planned one.
     const target = done && p.target != null
       ? cell('Target', pct(p.target, p.sales), money(p.target), 'at actual sales')
-      : cell('Target', t ? pct(t.total, s.forecast) : '', t ? money(t.total) : (WHY[s.why] || 'no target'));
+      : cell('Target', t ? pct(t.total, s.forecast) : '', t ? money(t.total) + noDaas(s) : (WHY[s.why] || 'no target'));
     const actual = data.running && !done && !s.soFar ? cell('Actual', '', 'fills in as the week runs') : done || !s.soFar
       ? el('td', { 'data-l': 'Actual' }, el('span', null, el('span', { class: 'big' }, pct(p.labor, p.sales) || '—'), actualField(s)))
       : cell('Actual', pct(s.soFar.labor, s.soFar.sales), money(s.soFar.labor), `through ${dayName(s.soFar.through)}`);
@@ -347,13 +347,15 @@
     renderPanel();
   }
 
+  // A target worked out with no DaaS taken off is too high: say so on the row.
+  const noDaas = s => (s.daasFrom === 'assumed' && s.daasPct === 0 ? ' · no DaaS in FRS, 0% assumed' : '');
   function row(s) {
     const t = s.target;
     return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), 'data-id': s.storeId, title: 'Click for the labor breakdown', onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
       el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, `${s.storeId} · ${open === s.storeId ? 'hide' : 'see'} breakdown`)),
       el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
-      el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? pct(t.total, s.forecast) : '—'), el('span', { class: 'sub' }, t ? money(t.total) : ''))),
+      el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? pct(t.total, s.forecast) : '—'), el('span', { class: 'sub' }, t ? money(t.total) + noDaas(s) : ''))),
       el('td', { 'data-l': 'Scheduled' }, el('span', null,
         s.scheduled != null && pct(s.scheduled, s.forecast) ? el('span', { class: 'big top' }, pct(s.scheduled, s.forecast)) : null,
         field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
@@ -472,7 +474,7 @@
       s.hsForecast != null ? kv('HotSchedules forecast', money(s.hsForecast), true) : null,
       s.planWeeklySales != null ? kv('Plan weekly sales', money(s.planWeeklySales)) : null,
       s.forecastEdited ? kv('You entered', money(s.forecast)) : null,
-      s.daasSuggested != null ? kv(`DaaS % (OF1)${s.daasFrom ? ', from ' + s.daasFrom.replace(/W(\d+)$/, ' W$1') : ''}`, s.daasSuggested.toFixed(1) + '%') : null,
+      s.daasSuggested != null ? kv(s.daasFrom === 'assumed' ? 'DaaS % assumed, none in FRS' : s.daasFrom === 'average' ? 'DaaS %, average of your stores' : `DaaS % (OF1), from ${s.daasFrom.replace(/W(\d+)$/, ' W$1')}`, s.daasSuggested.toFixed(1) + '%') : null,
     ];
     at.after(el('tr', { class: 'detail' }, el('td', { colSpan: 9 }, el('div', { class: 'panel' },
       el('div', { class: 'panel-head' }, el('h2', null, s.storeName || s.storeId), el('span', { class: 'spacer' }),

@@ -111,12 +111,12 @@ test('fewer than four weeks: uses what there is and says how many', async () => 
   expect((await get()).body.stores[0].weeksUsed).toBe(2);
 });
 
-test('no history: forecast falls back to plan weekly sales, and DaaS has to be typed', async () => {
+test('no history: forecast falls back to plan weekly sales, and DaaS is assumed 0% until typed', async () => {
   db.getSalesHistory.mockResolvedValue([]);
   let s = (await get()).body.stores[0];
   expect(s.forecast).toBe(10500);
-  expect(s.target).toBeNull();
-  expect(s.why).toBe('needs_daas');
+  expect(s).toMatchObject({ daasPct: 0, daasFrom: 'assumed', why: null });
+  expect(s.target.total).toBeCloseTo(math.target(plan, settings, 10500, 0).total);
   db.getWeekRows.mockResolvedValue({ '010001': { daasPct: 2 } });
   s = (await get()).body.stores[0];
   expect(s.target.total).toBeCloseTo(math.target(plan, settings, 10500, 2).total);
@@ -544,6 +544,26 @@ describe('HotSchedules', () => {
     const s = (await get()).body.stores[0];
     expect(s).toMatchObject({ daasPct: 5, daasSuggested: 5, daasFrom: 'P1W1', forecast: 11000, weeksUsed: 2 });
     expect(s.target.shiftRate).toBeGreaterThan(0);
+  });
+
+  test('a store with no DaaS in FRS takes the average of the others, or 0% flagged, and still gets a target', async () => {
+    const wk = (id, of1Pct) => ({ storeId: id, weekStart: '2026-12-15', netSales: 10000, of1Pct, crewPct: 20 });
+    db.getHs.mockResolvedValue({});
+    db.getSalesHistory.mockResolvedValue([wk('010001', null), wk('010002', 4)]);
+    mockUser = rdo;
+    let s = (await get()).body.stores[0];
+    expect(s).toMatchObject({ storeId: '010001', daasPct: 4, daasFrom: 'average', why: null });
+    db.getSalesHistory.mockResolvedValue([wk('010001', null)]);
+    s = (await get()).body.stores[0];
+    expect(s).toMatchObject({ daasPct: 0, daasFrom: 'assumed' });
+    expect(s.target.total).toBeGreaterThan(0);
+  });
+
+  test('a week frozen before DaaS was known still gets a target from today\'s DaaS', async () => {
+    now.mockReturnValue(Date.parse('2027-01-07T15:00:00Z'));
+    db.getHs.mockResolvedValue({});
+    db.getWeekRows.mockResolvedValue({ '010001': { frozen: { forecast: 10000, daasPct: null, scheduled: null, target: null } } });
+    expect((await get()).body.stores[0]).toMatchObject({ daasPct: 2, why: null });
   });
 
   test('approving holds the numbers as ticked; un-approving lets them follow again', async () => {

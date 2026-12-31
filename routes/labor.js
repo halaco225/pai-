@@ -133,6 +133,14 @@ async function build(user, week) {
   let weeksLeft = 0;
   for (let w = weekFromDate(shift(week.weekStart, 7)); w && w.year === week.year && w.period === week.period; w = weekFromDate(shift(w.weekStart, 7))) weeksLeft++;
 
+  // DaaS % per store: its newest FRS week that has one. A store with none takes the
+  // average of the others, and with nothing at all 0%, flagged, so every store gets a target.
+  const pctOf = h => math.suggest([{ ...h, netSales: h.netSales > 0 ? h.netSales : 1 }]).daasPct;
+  const lastDaasBy = new Map();
+  for (const h of recent) if (h.of1Pct != null) lastDaasBy.set(h.storeId, h);
+  const known = [...lastDaasBy.values()].map(pctOf).filter(v => v != null);
+  const avgDaas = known.length ? known.reduce((n, v) => n + v, 0) / known.length : null;
+
   const stores = ids.map(id => {
     const p = plan[id] || null, row = saved[id] || {}, fz = row.frozen || null;
     const weeks = hist.filter(h => h.storeId === id);
@@ -140,8 +148,9 @@ async function build(user, week) {
     const ratio = p && from && p.planWpra > 0 && from.planWpra > 0 ? p.planWpra / from.planWpra : 1;
     const s = math.suggest(weeks, ratio);
     // DaaS %: the newest FRS week that has one, not an average. Last week's is the best guide to this week's.
-    const lastDaas = recent.filter(h => h.storeId === id && h.of1Pct != null).pop() || null;
-    if (lastDaas) s.daasPct = math.suggest([{ ...lastDaas, netSales: lastDaas.netSales > 0 ? lastDaas.netSales : 1 }]).daasPct;
+    const lastDaas = lastDaasBy.get(id) || null;
+    s.daasPct = lastDaas ? pctOf(lastDaas) : avgDaas ?? 0;
+    const daasFrom = lastDaas ? (weekFromDate(lastDaas.weekStart) || {}).label || lastDaas.weekStart : avgDaas != null ? 'average' : 'assumed';
     // No history at all: the plan's own weekly sales is the best guess. DaaS has
     // no such fallback, and a target worked out at 0% would be wrong, so it waits.
     // What the store itself forecast and scheduled in HotSchedules comes first; the
@@ -150,8 +159,8 @@ async function build(user, week) {
     const hsForecast = h && h.sales > 0 ? h.sales : null, hsSched = h && h.sched > 0 ? h.sched : null;
     const forecastSuggested = hsForecast ?? (s.weeksUsed ? s.forecast : (p ? p.planWpra : null));
     // A frozen plan is shown as it went out, whatever the plan or the history say now.
-    const forecast = fz ? fz.forecast : row.forecast ?? forecastSuggested;
-    const daasPct = fz ? fz.daasPct : row.daasPct ?? s.daasPct;
+    const forecast = (fz ? fz.forecast : row.forecast) ?? forecastSuggested;
+    const daasPct = (fz ? fz.daasPct : row.daasPct) ?? s.daasPct;
     // A plan frozen before HotSchedules was read can still gain its schedule from there.
     const scheduled = fz ? fz.scheduled ?? hsSched : row.schedDollars ?? hsSched;
     const t = math.target(p, settings, forecast, daasPct);
@@ -195,7 +204,7 @@ async function build(user, week) {
       // While the week runs: sales and labor through yesterday, a true running total.
       soFar,
       hsSeen: !!h, hsForecast, hsScheduled: hsSched, scheduledFrom: scheduled == null ? null : (fz || row.schedDollars == null) && hsSched != null && scheduled === hsSched ? 'hotschedules' : 'typed',
-      daasPct, daasSuggested: s.daasPct, daasFrom: lastDaas ? (weekFromDate(lastDaas.weekStart) || {}).label || lastDaas.weekStart : null, daasEdited: row.daasPct != null,
+      daasPct, daasSuggested: s.daasPct, daasFrom, daasEdited: row.daasPct != null,
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
       scheduled, target: t, why,
