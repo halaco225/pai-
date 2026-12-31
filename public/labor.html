@@ -48,10 +48,12 @@
   tr.detail .panel { margin-top: 0; }
   .panel h2 { font-size: 19px; margin: 0; }
   .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 28px; }
-  .cols h3 { font-size: 14px; font-weight: 600; color: var(--text-secondary); margin: 0 0 6px; }
-  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 4px 0; color: var(--text-secondary); }
-  .kv span:last-child { color: var(--text-primary); }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; white-space: normal; }
+  .cols > * { min-width: 0; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .cols h3 { font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px; padding-bottom: 8px; border-bottom: 2px solid var(--accent); }
+  .kv + .kv { border-top: 1px solid var(--border-light); }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 5px 0; color: var(--text-secondary); }
+  .kv span:last-child { color: var(--text-primary); text-align: right; }
   .kv.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 7px; font-weight: 800; color: var(--text-primary); }
   [hidden] { display: none !important; } /* .btn sets display, which would otherwise win */
   .notdone { margin-bottom: 16px; }
