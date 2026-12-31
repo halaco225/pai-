@@ -77,6 +77,7 @@ fake('../services/aop-db', {
   saveConfig: async (year, config) => { configs[year] = config; },
   getGoals: async ids => goals.filter(g => ids.includes(g.storeId)),
   saveGoal: async g => upsert(goals, g, ['storeId', 'period', 'metric']),
+  deleteGoal: async g => { const i = goals.findIndex(r => r.storeId === g.storeId && r.period === g.period && r.metric === g.metric); if (i >= 0) goals.splice(i, 1); },
   getActuals: async (ids, from, to) => actuals.filter(a => ids.includes(a.storeId) && a.weekStart >= from && a.weekStart <= to),
   saveActual: async a => upsert(actuals, { ...a, pulledAt: new Date().toISOString().slice(0, 10) }, ['storeId', 'weekStart', 'metric']),
   getWinPeriods: async ids => stores.filter(s => ids.includes(s[0]) && s[8] != null).map(s => ({ storeId: s[0], periodEnd: '2027-01-25', value: s[8], weight: 120 })),
