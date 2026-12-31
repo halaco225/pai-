@@ -69,6 +69,7 @@ app.use('/api/tracker', require('./routes/tracker'));
 app.use('/api/audits', require('./routes/audits'));
 app.use('/api/frs', require('./routes/frs'));
 app.use('/api/labor', require('./routes/labor'));
+app.use('/api/aop', require('./routes/aop'));
 app.use('/api/agent', require('./routes/agent'));
 
 app.get('/change-password', (req, res) => {
@@ -128,6 +129,11 @@ app.get('/frs', (req, res) => {
 app.get('/labor', (req, res) => {
   if (!req.session.user) return res.redirect('/');
   res.sendFile(path.join(__dirname, 'public', 'labor.html'));
+});
+
+app.get('/aop', (req, res) => {
+  if (!req.session.user) return res.redirect('/');
+  res.sendFile(path.join(__dirname, 'public', 'aop.html'));
 });
 
 app.get('/daily-intel', (req, res) => {

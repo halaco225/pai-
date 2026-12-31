@@ -52,6 +52,14 @@ describe('nextStep', () => {
     const n = nextStep({ win: 60, otd: 14, retention: 90 }, cfg);
     expect(n).toMatchObject({ key: 'otd', target: 12, gap: 2, bonus: 400 });
   });
+  test('a next threshold of 0 still gives a finite cost and a sensible pick', () => {
+    const c = { metrics: [
+      { key: 'var', weight: 50, dir: 'high', tiers: [10, 5, 0, -5] },
+      { key: 'cnt', weight: 50, dir: 'high', tiers: [40, 30, 20, 10] }],
+    bonus: [{ min: 2, amount: 100 }] };
+    // Both moves reach the band; 0.5 away from a threshold of 0 is cheaper than 6 away from 10.
+    expect(nextStep({ var: -0.5, cnt: 4 }, c)).toMatchObject({ key: 'var', target: 0, gap: 0.5, bonus: 100 });
+  });
   test('null when everything is 5 or nothing is graded', () => {
     expect(nextStep({ win: 90, otd: 9, retention: 95 }, cfg)).toBeNull();
     expect(nextStep({}, cfg)).toBeNull();

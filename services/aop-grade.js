@@ -47,7 +47,7 @@ function nextStep(values, config) {
     const gap = Math.abs(target - values[m.key]);
     const after = gpa({ ...values, [m.key]: target }, config).gpa;
     const pay = bonus(after, config);
-    const cand = { key: m.key, target, gap, gpa: after, bonus: pay, crosses: pay > have, cost: gap / Math.abs(target) };
+    const cand = { key: m.key, target, gap, gpa: after, bonus: pay, crosses: pay > have, cost: gap / (Math.abs(target) || 1) };
     const better = !best || (cand.crosses !== best.crosses ? cand.crosses
       : cand.crosses ? cand.cost < best.cost : cand.gpa > best.gpa);
     if (better) best = cand;
