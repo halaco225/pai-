@@ -36,6 +36,13 @@ test('saveGoal is an upsert with the eight values in order', async () => {
   expect(args).toEqual(['012345', 2099, 3, 'metric_a', 1.5, true, 'plan', 'coach']);
 });
 
+test('deleteGoal deletes by the four keys', async () => {
+  await aop.deleteGoal({ storeId: '012345', year: 2099, period: 3, metric: 'metric_a' });
+  const [sql, args] = q.mock.calls[0];
+  expect(sql).toContain('DELETE FROM aop_goals');
+  expect(args).toEqual(['012345', 2099, 3, 'metric_a']);
+});
+
 test('getConfig returns the stored object, or null when there is none', async () => {
   expect(await aop.getConfig(2099)).toBeNull();
   q.mockResolvedValue({ rows: [{ config: { a: 1 } }] });

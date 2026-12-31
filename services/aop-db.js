@@ -65,6 +65,12 @@ async function saveGoal({ storeId, year, period, metric, goal, focus, tactics, b
     [storeId, year, period, metric, goal ?? null, !!focus, tactics ?? null, by]);
 }
 
+async function deleteGoal({ storeId, year, period, metric }) {
+  const p = getPool();
+  if (!p) return;
+  await p.query(`DELETE FROM aop_goals WHERE store_id = $1 AND fiscal_year = $2 AND period = $3 AND metric = $4`, [storeId, year, period, metric]);
+}
+
 async function getActuals(storeIds, fromWeek, toWeek) {
   const p = getPool();
   if (!p || !storeIds.length) return [];
@@ -121,4 +127,4 @@ async function snapshotWin(weekStart) {
        updated_by = EXCLUDED.updated_by, pulled_at = NOW()`, [weekStart]);
 }
 
-module.exports = { initAopDB, getConfig, saveConfig, getGoals, saveGoal, getActuals, saveActual, getWinPeriods, snapshotWin };
+module.exports = { initAopDB, getConfig, saveConfig, getGoals, saveGoal, deleteGoal, getActuals, saveActual, getWinPeriods, snapshotWin };

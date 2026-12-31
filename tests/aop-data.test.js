@@ -45,6 +45,25 @@ test('retention missing is provisional at 0.8 coverage', () => {
   expect(r.ptd.values.otdPreview).toBe(true);
 });
 
+test('full coverage but FRS otd is still provisional, with the reason', () => {
+  const r = run({ winPeriods: [{ storeId: S, periodEnd: '2027-01-25', value: 65, weight: 5 }],
+    frsByWeek: { [WK1]: [fr('otd', 11)] }, actuals: [{ storeId: S, weekStart: WK1, metric: 'retention', value: 80, source: 'manual' }] });
+  expect(r.qtd.coverage).toBe(1);
+  expect(r.qtd.provisional).toBe(true);
+  expect(r.qtd.reasons).toEqual(['OTD is a preview until the CSR number lands']);
+});
+
+test('full coverage and csr otd is final, no reasons; pulled date is reported', () => {
+  const r = run({ winPeriods: [{ storeId: S, periodEnd: '2027-01-25', value: 65, weight: 5 }], actuals: [
+    { storeId: S, weekStart: WK1, metric: 'retention', value: 80, source: 'manual' },
+    { storeId: S, weekStart: WK1, metric: 'otd', value: 10, weight: 1, source: 'csr', pulledAt: new Date('2027-01-06T10:00:00Z') }] });
+  expect(r.qtd.provisional).toBe(false);
+  expect(r.qtd.reasons).toEqual([]);
+  expect(r.fresh.otd).toBe('2027-01-06');
+  expect(r.freshKind.otd).toBe('pulled');
+  expect(r.freshKind.cos_var).toBe('week');
+});
+
 test('a csr actual overrides FRS otd and is weighted across weeks', () => {
   const r = run({ frsByWeek: { [WK1]: [fr('otd', 20)] }, actuals: [
     { storeId: S, weekStart: WK1, metric: 'otd', value: 10, weight: 1, source: 'csr' },

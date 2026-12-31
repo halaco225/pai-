@@ -92,10 +92,11 @@ router.get('/store/:id', wrap(async (req, res) => {
 }));
 
 // One goal row, checked. Returns { error } or { value }.
-function checkGoal(b) {
+function checkGoal(b, allowClear) {
   if (!int(b.year, 2000, 2100)) return { error: 'Choose a fiscal year' };
   if (!int(b.period, 1, 13)) return { error: 'Period must be 1 to 13' };
   if (!KEYS.includes(b.metric)) return { error: 'Unknown metric' };
+  if (allowClear && (b.goal === null || b.goal === '')) return { clear: true, value: { year: b.year, period: b.period, metric: b.metric } };
   const goal = plain(b.goal);
   if (goal === null) return { error: PLAIN };
   if (b.metric === 'otd' && !(goal > 0)) return { error: 'The OTD goal must be more than 0' };
@@ -107,8 +108,9 @@ router.put('/goals', wrap(async (req, res) => {
   const b = req.body || {}, storeId = normStoreId(b.storeId);
   const { ids } = await scopeIds(req.session.user);
   if (!storeId || !ids.includes(storeId)) return fail(res, 403, 'Not one of your stores');
-  const c = checkGoal(b);
+  const c = checkGoal(b, true);
   if (c.error) return fail(res, 400, c.error);
+  if (c.clear) { await aopDb.deleteGoal({ storeId, ...c.value }); return res.json({ ok: true }); }
   await aopDb.saveGoal({ storeId, ...c.value, by: req.session.user.username });
   res.json({ ok: true });
 }));
@@ -137,6 +139,8 @@ function checkConfig(year, c) {
     if (!ok(m.weight) || !(m.weight > 0)) return { error: `Weight for ${m.key} must be more than 0` };
     if (m.dir !== 'high' && m.dir !== 'low') return { error: `Direction for ${m.key} must be high or low` };
     if (!Array.isArray(m.tiers) || m.tiers.length !== 4 || !m.tiers.every(ok)) return { error: `${m.key} needs four numeric tiers` };
+    const t = m.tiers;
+    if (!t.every((x, i) => i === 0 || (m.dir === 'high' ? x < t[i - 1] : x > t[i - 1]))) return { error: `Tiers for ${m.label || m.key} are out of order` };
     metrics.push({ key: m.key, label: String(m.label || m.key), unit: String(m.unit || ''), weight: m.weight, dir: m.dir, tiers: m.tiers });
   }
   if (Math.abs(metrics.reduce((n, m) => n + m.weight, 0) - 100) > 1e-9) return { error: 'Weights must add up to 100' };

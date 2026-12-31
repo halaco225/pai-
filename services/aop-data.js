@@ -1,7 +1,9 @@
 'use strict';
 // Turns stored weekly numbers into per-store week / period-to-date / quarter-to-date
 // figures, grades and bonus. build is pure; load does the reads.
-// Assumed (not checked against a real export): FRS top-block store rows (net_sales, ly_sales,
+// NOT YET CHECKED against a real FRS load: rows are weekly, variance sign, whole percents.
+//   Check before coaches rely on dollar figures.
+// Assumed: FRS top-block store rows (net_sales, ly_sales,
 //   cos_var_pct, total_labor_var_pct, guest_count) are WEEKLY figures; one FRS load is one fiscal week.
 // Variance metrics are negative when unfavourable. FRS `otd` is period-to-date as of its week, and
 //   Win Score is not in frs_values: it is the SMG period-to-date score (smg_win_scores / aop_actuals).
@@ -122,13 +124,30 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
     const g = {};
     for (const r of goals) if (normStoreId(r.storeId) === sid) ((g[r.metric] ??= {})[r.period] = { goal: r.goal, focus: r.focus, tactics: r.tactics });
     const paceOf = Object.fromEntries(config.metrics.map(m => [m.key, pace(ptdValues[m.key], g[m.key]?.[period]?.goal ?? null, m.dir)]));
-    const fresh = Object.fromEntries(KEYS.map(k => [k, qWeeks.filter(w => wk[w.weekStart][k] !== null).map(w => w.weekStart).pop() ?? null]));
+    // Actual-based metrics report when they were pulled; FRS-based ones the week they cover.
+    const pulledOf = k => {
+      for (let i = qWeeks.length - 1; i >= 0; i--) {
+        const x = a(qWeeks[i].weekStart, k);
+        if (x && ok(x.value) && x.pulledAt && (k !== 'otd' || x.source === 'csr')) return new Date(x.pulledAt).toISOString().slice(0, 10);
+      }
+      return null;
+    };
+    const fresh = {}, freshKind = {};
+    for (const k of KEYS) {
+      const p = ['otd', 'win', 'retention'].includes(k) ? pulledOf(k) : null;
+      fresh[k] = p ?? qWeeks.filter(w => wk[w.weekStart][k] !== null).map(w => w.weekStart).pop() ?? null;
+      freshKind[k] = p ? 'pulled' : 'week';
+    }
+    const preview = !!qtdValues.otdPreview;
+    const reasons = [];
+    if (q.coverage < 1) reasons.push(Math.round(q.coverage * 100) + '% of weight graded');
+    if (preview) reasons.push('OTD is a preview until the CSR number lands');
 
     return [sid, {
       weeks: qWeeks.filter(w => w.period === period).map(w => ({ ...w, values: wk[w.weekStart], ...grades(wk[w.weekStart]) })),
       ptd: { values: ptdValues, ...grades(ptdValues), pace: paceOf },
-      qtd: { values: qtdValues, ...q, bonus: bonus(q.gpa, config), provisional: q.coverage < 1, next: nextStep(qtdValues, config) },
-      goals: g, fresh,
+      qtd: { values: qtdValues, ...q, bonus: bonus(q.gpa, config), provisional: q.coverage < 1 || preview, reasons, next: nextStep(qtdValues, config) },
+      goals: g, fresh, freshKind,
     }];
   }));
 }

@@ -135,11 +135,20 @@ describe('goals', () => {
     expect((await put(goal({ storeId: '010004' }))).status).toBe(403);
     expect(aopDb.saveGoal).not.toHaveBeenCalled();
   });
-  test.each([['62%'], ['$400'], [null], [Infinity], ['']])('goal %p is a 400 asking for a plain number', async g => {
+  test.each([['62%'], ['$400']])('goal %p is a 400 asking for a plain number', async g => {
     const r = await put(goal({ goal: g }));
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/plain number/);
     expect(aopDb.saveGoal).not.toHaveBeenCalled();
+  });
+  test.each([[null], ['']])('goal %p clears the goal', async g => {
+    expect((await put(goal({ goal: g }))).status).toBe(200);
+    expect(aopDb.deleteGoal).toHaveBeenCalledWith({ storeId: '010001', year: 2099, period: 2, metric: 'win' });
+    expect(aopDb.saveGoal).not.toHaveBeenCalled();
+  });
+  test("clearing another coach's goal is a 403", async () => {
+    expect((await put(goal({ storeId: '010004', goal: '' }))).status).toBe(403);
+    expect(aopDb.deleteGoal).not.toHaveBeenCalled();
   });
   test('otd goal of 0, unknown metric, bad period are 400s', async () => {
     expect((await put(goal({ metric: 'otd', goal: 0 }))).status).toBe(400);
@@ -184,6 +193,9 @@ describe('config', () => {
     ['an unknown key', c => { c.metrics[0].key = 'bogus'; }],
     ['a bad direction', c => { c.metrics[0].dir = 'up'; }],
     ['a bonus band with no amount', c => { c.bonus[0] = { min: 4 }; }],
+    ['high tiers ascending', c => { c.metrics[0].tiers = [20, 40, 60, 80]; }],
+    ['low tiers descending', c => { c.metrics[1].tiers = [16, 14, 12, 10]; }],
+    ['equal tiers', c => { c.metrics[0].tiers = [80, 80, 40, 20]; }],
     ['missing quarters', c => { delete c.quarters; }],
   ])('%s is a 400', async (_n, mutate) => {
     mockUser = rdo;

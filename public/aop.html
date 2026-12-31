@@ -173,7 +173,7 @@
     if (!m) return '';
     const grade = (qtd.grades && qtd.grades[nx.key] || 0) + 1;
     const gap = fmtGap(nx.gap, m);
-    const tail = nx.bonus == null ? '' : ' and the bonus to ' + money(nx.bonus);
+    const tail = !(nx.bonus > (qtd.bonus || 0)) ? '' : ' and the bonus to ' + money(nx.bonus);
     return `${m.label} is ${fmt(qtd.values[nx.key], m)}. ${gap} ${m.dir === 'low' ? 'less' : 'more'} gets a ${grade}, GPA goes to ${gpa2(nx.gpa)}${tail}.`;
   }
 
@@ -183,15 +183,15 @@
     return gpa2(qtd.gpa) + (qtd.provisional ? ' provisional' : '');
   }
   function coverageText(qtd) {
-    return qtd.provisional && qtd.gpa != null ? Math.round((qtd.coverage || 0) * 100) + '% of weight graded' : '';
+    if (!(qtd.provisional && qtd.gpa != null)) return '';
+    return Array.isArray(qtd.reasons) ? qtd.reasons.join('; ') : Math.round((qtd.coverage || 0) * 100) + '% of weight graded';
   }
   function bonusText(qtd) {
     if (qtd.gpa == null || qtd.bonus == null) return WAIT;
     return money(qtd.bonus) + (qtd.provisional ? ' provisional' : '');
   }
 
-  // Quarter periods. shortcut: the API response carries no config.quarters, so assume 3/3/3/4
-  // (Q1 = P1-P3); switch to the config's own list once the summary returns it.
+  // Quarter periods: the config's own list, else a 3/3/3/4 split.
   function quarterPeriods(quarter, period, cfg) {
     if (cfg && cfg.quarters && cfg.quarters[quarter]) return cfg.quarters[quarter];
     const q = quarter || (period <= 3 ? 1 : period <= 6 ? 2 : period <= 9 ? 3 : 4);
@@ -295,8 +295,8 @@
       trendSvg(tv, goal, `${m.label} by week this period, goal shown as a dashed line`),
       el('div', { class: 'kv' }, el('span', null, last ? `Week ${last.week}${toDate ? ', period to date' : ' alone'}` : 'This week alone'),
         el('span', null, last ? fmt(last.values[m.key], m) : WAIT, last && gradeChip(last.grades && last.grades[m.key]))),
-      el('div', { class: 'kv' }, el('span', null, 'Last pulled'),
-        el('span', null, st.fresh && st.fresh[m.key] ? day(st.fresh[m.key]) : WAIT)),
+      el('div', { class: 'kv' }, el('span', null, 'Data as of'),
+        el('span', null, st.fresh && st.fresh[m.key] ? (st.freshKind && st.freshKind[m.key] === 'pulled' ? 'Pulled ' : 'Week of ') + day(st.fresh[m.key]) : WAIT)),
       flags.map(f => el('div', { class: 'flag' }, f)));
   }
 
@@ -374,10 +374,14 @@
       el('span', { class: 'rowok', id: 'saveMsg', role: 'status' }));
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      const payloads = [];
+      const payloads = [], local = {};
       cfg.metrics.forEach(m => {
         const focus = form.querySelector('#f-' + m.key).checked;
         const tactics = form.querySelector('#t-' + m.key).value;
+        const was = st.goals && st.goals[m.key] && st.goals[m.key][st.period];
+        const curInp = form.querySelector(`input[data-metric="${m.key}"][data-period="${st.period}"]`);
+        if (curInp && curInp.value.trim() === '' && curInp.dataset.orig === '' &&
+            (focus !== !!(was && was.focus) || tactics !== ((was && was.tactics) || ''))) local[m.key] = `Enter a goal for P${st.period} to save focus and tactics.`;
         form.querySelectorAll(`input[data-metric="${m.key}"]`).forEach(inp => {
           const p = Number(inp.dataset.period), text = inp.value.trim();
           const cur = p === st.period;
@@ -391,7 +395,7 @@
       const msg = form.querySelector('#saveMsg');
       msg.textContent = '';
       if (!opts.onSave) return;
-      const res = await opts.onSave(payloads);
+      const res = Object.assign({}, await opts.onSave(payloads), local);
       let bad = 0;
       for (const k in res) if (res[k]) {
         bad++;
