@@ -1,8 +1,9 @@
 'use strict';
 // Turns stored weekly numbers into per-store week / period-to-date / quarter-to-date
 // figures, grades and bonus. build is pure; load does the reads.
-// NOT YET CHECKED against a real FRS load: rows are weekly, variance sign, whole percents.
-//   Check before coaches rely on dollar figures.
+// Weekly rows: services/labor-db.js getSalesHistory already reads frs_values net_sales as one week per
+//   week_start, and smg_win_scores.win_score is a whole percent (intel-smg-winscore.js strips the % sign).
+//   Still to confirm on a real load: the sign of the two variance columns.
 // Assumed: FRS top-block store rows (net_sales, ly_sales,
 //   cos_var_pct, total_labor_var_pct, guest_count) are WEEKLY figures; one FRS load is one fiscal week.
 // Variance metrics are negative when unfavourable. FRS `otd` is period-to-date as of its week, and

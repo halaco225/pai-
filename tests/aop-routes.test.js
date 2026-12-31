@@ -107,6 +107,12 @@ describe('summary', () => {
   });
 });
 
+test('summary says who may enter retention', async () => {
+  expect((await request(app).get('/api/aop/summary')).body.canEnterRetention).toBe(false);
+  mockUser = rdo;
+  expect((await request(app).get('/api/aop/summary')).body.canEnterRetention).toBe(true);
+});
+
 describe('store', () => {
   test("another coach's store is a 403 and nothing is read", async () => {
     const r = await request(app).get('/api/aop/store/010004' + Q);
@@ -160,14 +166,20 @@ describe('goals', () => {
 describe('actuals', () => {
   const WEEK = '2026-12-29'; // a Tuesday that starts a fiscal week
   const put = body => request(app).put('/api/aop/actuals').send({ storeId: '010001', weekStart: WEEK, metric: 'retention', value: 55, ...body });
+  test('an area coach cannot enter retention', async () => {
+    expect((await put({})).status).toBe(403);
+    expect(aopDb.saveActual).not.toHaveBeenCalled();
+  });
   test('saves retention as a manual number', async () => {
+    mockUser = rdo;
     expect((await put({ value: '55' })).status).toBe(200);
-    expect(aopDb.saveActual).toHaveBeenCalledWith(expect.objectContaining({ storeId: '010001', weekStart: WEEK, metric: 'retention', value: 55, source: 'manual', by: 'coacha' }));
+    expect(aopDb.saveActual).toHaveBeenCalledWith(expect.objectContaining({ storeId: '010001', weekStart: WEEK, metric: 'retention', value: 55, source: 'manual', by: 'rdox' }));
   });
   test('only retention, only a plain number, only your stores, only a week start', async () => {
+    mockUser = rdo;
     expect((await put({ metric: 'win' })).status).toBe(400);
     expect((await put({ value: '55%' })).status).toBe(400);
-    expect((await put({ storeId: '010004' })).status).toBe(403);
+    expect((await put({ storeId: '010009' })).status).toBe(403);
     expect((await put({ weekStart: '2026-12-30' })).status).toBe(400);
     expect(aopDb.saveActual).not.toHaveBeenCalled();
   });

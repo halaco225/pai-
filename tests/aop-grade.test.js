@@ -68,7 +68,9 @@ describe('nextStep', () => {
 
 test('pace', () => {
   expect(pace(18, 17, 'low')).toEqual({ status: 'behind', gap: 1 });
-  expect(pace(62, 60, 'high').status).toBe('on');
+  expect(pace(62, 60, 'high')).toEqual({ status: 'ahead', gap: 2 });
+  expect(pace(60, 60, 'high')).toEqual({ status: 'on', gap: 0 });
+  expect(pace(15, 17, 'low').status).toBe('ahead');
   expect(pace(null, 60, 'high')).toBeNull();
   expect(pace(60, null, 'high')).toBeNull();
 });

@@ -59,8 +59,8 @@ function nextStep(values, config) {
 
 function pace(actual, goal, dir) {
   if (!ok(actual) || !ok(goal)) return null;
-  const on = dir === 'low' ? actual <= goal : actual >= goal;
-  return { status: on ? 'on' : 'behind', gap: Math.abs(actual - goal) };
+  const diff = dir === 'low' ? goal - actual : actual - goal; // positive is better
+  return { status: diff > 0 ? 'ahead' : diff === 0 ? 'on' : 'behind', gap: Math.abs(actual - goal) };
 }
 
 // A row with a null weight counts 1; a row with a null value is ignored.

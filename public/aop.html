@@ -35,6 +35,9 @@
   .aop th[scope=row] { font-weight: 700; }
   .aop td.take { text-align: left; min-width: 220px; max-width: 320px; white-space: normal; color: var(--text-secondary); }
   .aop .sub { display: block; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+  .sortbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+  th[aria-sort=ascending] .sortbtn::after { content: ' \25B2'; }
+  th[aria-sort=descending] .sortbtn::after { content: ' \25BC'; }
   .chip { display: inline-block; min-width: 24px; padding: 1px 7px; margin-left: 6px; border-radius: 999px; border: 1px solid; font-size: 14px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
   .chip.g5, .chip.g4 { color: var(--success); border-color: var(--success); background: rgba(16,185,129,0.12); }
   .chip.g3 { color: var(--warning); border-color: var(--warning); background: rgba(245,158,11,0.12); }
@@ -223,17 +226,44 @@
           el('div', { class: 'big' }, a.gpa == null ? WAIT : gpa2(a.gpa))))));
     }
 
+    // Sort state: key is 'gpa' or a metric key; asc flips best-first.
+    let sort = null;
+    const sortVal = (s, key) => key === 'gpa' ? s.qtd.gpa : s.qtd.values[key];
+    const sortedStores = () => {
+      if (!sort) return sum.stores;
+      const m = cfg.metrics.find(x => x.key === sort.key);
+      const sgn = (m && m.dir === 'low' ? 1 : -1) * (sort.reverse ? -1 : 1);
+      const has = v => v != null;
+      return [...sum.stores].sort((x, y) => {
+        const a = sortVal(x, sort.key), b = sortVal(y, sort.key);
+        if (!has(a) || !has(b)) return has(a) ? -1 : has(b) ? 1 : 0; // nulls last either way
+        return (a - b) * sgn;
+      });
+    };
+    const sortTh = (key, label, cls) => el('th', { scope: 'col', class: cls, 'aria-sort': sort && sort.key === key ? (
+        (cfg.metrics.find(x => x.key === key) || {}).dir === 'low' ? (sort.reverse ? 'descending' : 'ascending') : (sort.reverse ? 'ascending' : 'descending')) : 'none' },
+      el('button', { type: 'button', class: 'sortbtn', onclick: () => {
+        sort = sort && sort.key === key ? { key, reverse: !sort.reverse } : { key, reverse: false };
+        draw();
+      } }, label));
+    const tableBox = el('div', { class: 'wrap' });
+    const reset = el('button', { type: 'button', class: 'btn btn-ghost no-print', hidden: true, onclick: () => { sort = null; draw(); } }, 'Reset order');
+    function draw() {
+      reset.hidden = !sort;
+      tableBox.replaceChildren(buildTable(sortedStores(), !!sort));
+    }
+    function buildTable(list, flat) {
     const head = el('tr', null,
       el('th', { scope: 'col' }, 'Rank'),
       el('th', { scope: 'col', class: 'l' }, 'Store'),
-      el('th', { scope: 'col' }, 'GPA (QTD)'),
+      sortTh('gpa', 'GPA (QTD)'),
       el('th', { scope: 'col' }, 'Bonus on pace'),
-      cfg.metrics.map(m => el('th', { scope: 'col' }, m.label)),
+      cfg.metrics.map(m => sortTh(m.key, m.label)),
       el('th', { scope: 'col', class: 'l' }, 'What it takes'));
-    const rows = sum.stores.map(s => {
+    const rows = list.map((s, i) => {
       const q = s.qtd, cov = coverageText(q);
       return el('tr', null,
-        el('td', { class: 'num' }, s.rank == null ? '' : String(s.rank)),
+        el('td', { class: 'num' }, flat ? String(i + 1) : (s.rank == null ? '' : String(s.rank))),
         el('th', { scope: 'row' }, el('a', { class: 'lnk', href: '#store/' + s.storeId }, s.storeName || s.storeId),
           el('span', { class: 'sub' }, s.areaCoach || '')),
         el('td', null, gpaText(q), cov && el('span', { class: 'sub' }, cov)),
@@ -241,9 +271,12 @@
         cfg.metrics.map(m => el('td', null, fmt(q.values[m.key], m), gradeChip(q.grades && q.grades[m.key]))),
         el('td', { class: 'take' }, whatItTakes(q, cfg)));
     });
-    root.append(el('div', { class: 'wrap' }, el('table', { class: 'aop' },
+    return el('table', { class: 'aop' },
       el('caption', { class: 'sr-only' }, 'Stores ranked by quarter-to-date GPA'),
-      el('thead', null, head), el('tbody', null, rows))));
+      el('thead', null, head), el('tbody', null, rows));
+    }
+    draw();
+    root.append(el('div', { class: 'bar' }, reset), tableBox);
     return root;
   }
 
@@ -282,8 +315,8 @@
     const toDate = last && ((m.key === 'win' && last.values.winPtd) || (m.key === 'otd' && last.values.otdPreview));
     if (m.key === 'win' && toDate) flags.push('period to date');
     const paceEl = !pace ? el('span', null, goal == null ? 'not set' : WAIT)
-      : el('span', { class: pace.status === 'on' ? 'on' : 'behind' },
-        pace.status === 'on' ? 'on pace' : 'behind by ' + fmtGap(pace.gap, m));
+      : el('span', { class: pace.status === 'behind' ? 'behind' : 'on' },
+        pace.status === 'on' ? 'on pace' : (pace.status === 'ahead' ? 'ahead by ' : 'behind by ') + fmtGap(pace.gap, m));
     const tv = weeks.map(w => w.values[m.key]);
     return el('section', { class: 'card' },
       el('h2', null, m.label),
@@ -409,7 +442,7 @@
     const wk = st.weeks || [];
     const today = new Date().toISOString().slice(0, 10);
     const last = wk.filter(w => w.weekStart <= today).pop() || wk[0];
-    if (last) {
+    if (last && opts.canEnterRetention) {
       const rm = cfg.metrics.find(m => m.key === 'retention');
       const rv = last.values && last.values.retention != null ? String(last.values.retention) : '';
       const rmsg = el('span', { class: 'rowerr', role: 'alert', hidden: true });
@@ -469,6 +502,7 @@
                 }
                 return res;
               },
+              canEnterRetention: !!sum.canEnterRetention,
               onRetention: (weekStart, value) => put('/actuals', { storeId: st.storeId, weekStart, metric: 'retention', value }),
             });
       } else {

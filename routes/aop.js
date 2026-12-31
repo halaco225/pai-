@@ -57,6 +57,8 @@ router.get('/summary', wrap(async (req, res) => {
   // No stores in scope: the bonus table is not for them.
   if (!ids.length) return fail(res, 403, 'No stores are assigned to you');
   const built = await aopData.load({ storeIds: ids, ...fp });
+  // Reviewers are rdo/vp (frs-access); any one in-scope store answers the role question.
+  const canEnterRetention = access.canReview(req.session.user, ids[0], a);
 
   const stores = ids.filter(id => built[id]).map(id => ({
     storeId: id, storeName: a[id].store_name || null, areaCoach: a[id].area_coach || null,
@@ -78,7 +80,7 @@ router.get('/summary', wrap(async (req, res) => {
   for (const x of areas) x.rank = ar.get(x);
   areas.sort((x, y) => x.rank - y.rank);
 
-  res.json({ ...fp, quarter: quarterOf(fp.period, config), config: { metrics: config.metrics, bonus: config.bonus, quarters: config.quarters }, stores, areas });
+  res.json({ canEnterRetention, ...fp, quarter: quarterOf(fp.period, config), config: { metrics: config.metrics, bonus: config.bonus, quarters: config.quarters }, stores, areas });
 }));
 
 router.get('/store/:id', wrap(async (req, res) => {
@@ -117,8 +119,9 @@ router.put('/goals', wrap(async (req, res) => {
 
 router.put('/actuals', wrap(async (req, res) => {
   const b = req.body || {}, storeId = normStoreId(b.storeId);
-  const { ids } = await scopeIds(req.session.user);
+  const { a, ids } = await scopeIds(req.session.user);
   if (!storeId || !ids.includes(storeId)) return fail(res, 403, 'Not one of your stores');
+  if (!access.canReview(req.session.user, storeId, a)) return fail(res, 403, 'Retention is entered by your region coach');
   if (b.metric !== 'retention') return fail(res, 400, 'Only retention can be entered');
   const w = typeof b.weekStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.weekStart) ? weekFromDate(b.weekStart) : null;
   if (!w || w.weekStart !== b.weekStart) return fail(res, 400, 'Not the start of a fiscal week');
