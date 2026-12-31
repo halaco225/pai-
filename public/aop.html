@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>P.AI — AOP Tracker</title>
+<link rel="stylesheet" href="/css/styles.css" />
+<style>
+  .main-content, .page-body { min-width: 0; }
+  @media (max-width: 700px) { .page-body { padding: 16px; } }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #err, .note { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 15px; color: var(--text-secondary); }
+  #err { border-color: var(--danger); color: var(--danger); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+  .bar .spacer { flex: 1; }
+  .bar label { font-size: 14px; color: var(--text-secondary); margin-right: 6px; }
+  select, .goals input[type=text], .goals textarea, .ret input[type=text] { font: inherit; color: var(--text-primary); background: var(--surface-3); border: 1px solid var(--border-light); border-radius: 6px; }
+  select { height: 34px; padding: 0 8px; }
+  .view-title { font-size: 20px; font-weight: 800; margin: 0; }
+  .view-sub { font-size: 14px; color: var(--text-secondary); }
+  a.lnk { color: var(--accent); text-decoration: none; font-size: 15px; }
+  a.lnk:hover { text-decoration: underline; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--text-secondary); }
+  .strip { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
+  .strip li { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; font-size: 15px; }
+  .strip .big { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
+  table.aop { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .aop th, .aop td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: right; font-variant-numeric: tabular-nums; vertical-align: top; }
+  .aop thead th { font-weight: 600; font-size: 14px; color: var(--text-secondary); white-space: nowrap; }
+  .aop th[scope=row], .aop th.l, .aop td.l { text-align: left; }
+  .aop th[scope=row] { font-weight: 700; }
+  .aop td.take { text-align: left; min-width: 260px; color: var(--text-secondary); }
+  .aop .sub { display: block; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+  .chip { display: inline-block; min-width: 24px; padding: 1px 7px; margin-left: 6px; border-radius: 999px; border: 1px solid; font-size: 14px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+  .chip.g5, .chip.g4 { color: var(--success); border-color: var(--success); background: rgba(16,185,129,0.12); }
+  .chip.g3 { color: var(--warning); border-color: var(--warning); background: rgba(245,158,11,0.12); }
+  .chip.g2, .chip.g1 { color: var(--danger); border-color: var(--danger); background: rgba(239,68,68,0.12); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: 17px; margin: 0 0 8px; padding-bottom: 8px; border-bottom: 2px solid var(--accent); }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 4px 0; color: var(--text-secondary); }
+  .kv span:last-child { color: var(--text-primary); text-align: right; font-variant-numeric: tabular-nums; }
+  .flag { font-size: 13px; color: var(--warning); }
+  .behind { color: var(--danger); }
+  .on { color: var(--success); }
+  .trend { display: block; width: 100%; height: 44px; margin: 6px 0; }
+  .trend .goal { stroke: var(--text-secondary); stroke-dasharray: 4 3; }
+  .trend .line { stroke: var(--accent); fill: none; stroke-width: 2; }
+  .trend .dot { fill: var(--accent); }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; }
+  .panel h2 { font-size: 17px; margin: 0 0 8px; }
+  .panel p { margin: 4px 0; font-size: 15px; }
+  .goals th, .goals td { vertical-align: top; }
+  .goals td.in { white-space: nowrap; }
+  .goals input[type=text] { width: 84px; height: 32px; padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; }
+  .goals textarea { width: 100%; min-width: 200px; min-height: 52px; padding: 6px 8px; }
+  .goals input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--success); }
+  .unit { font-size: 13px; color: var(--text-secondary); margin-left: 4px; }
+  .rowerr { display: block; font-size: 13px; color: var(--danger); margin-top: 4px; white-space: normal; }
+  .rowok { display: block; font-size: 13px; color: var(--success); margin-top: 4px; }
+  .ret { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .ret input[type=text] { width: 84px; height: 32px; padding: 0 8px; text-align: right; }
+  @media print {
+    :root { --surface: #fff; --surface-2: #fff; --surface-3: #fff; --border: #999; --border-light: #999;
+      --text-primary: #000; --text-secondary: #333; --accent: #000; --success: #000; --warning: #000; --danger: #000; }
+    body, .main-content { background: #fff !important; color: #000; }
+    .sidebar, .no-print, button, select, .page-header p { display: none !important; }
+    .app-shell { display: block; }
+    .main-content { margin: 0 !important; padding: 0 !important; }
+    .page-body, .page-header { padding: 0 !important; }
+    .cards { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .card { padding: 8px 10px; break-inside: avoid; }
+    .card h2 { font-size: 13px; margin-bottom: 4px; padding-bottom: 4px; }
+    .kv { font-size: 11px; padding: 1px 0; }
+    .panel p, .panel li { font-size: 11px; }
+    .trend { height: 32px; margin: 2px 0; }
+    .chip { background: #fff !important; }
+    @page { size: portrait; margin: 12mm; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-text">P<span>.AI</span></div>
+      <div class="logo-sub">Ayvaz Pizza LLC</div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Navigation</div>
+      <a href="/dashboard" class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Dashboard
+      </a>
+      <div class="nav-section-label">Modules</div>
+      <div data-pai-nav></div>
+      <script src="/js/nav.js"></script>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar" id="userInitial">?</div>
+        <div class="user-info">
+          <div class="user-name" id="userName">Loading...</div>
+          <div class="user-role" id="userRole"></div>
+        </div>
+        <button class="btn-logout" onclick="logout()" aria-label="Sign out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main-content">
+    <div class="page-header">
+      <h1>AOP Tracker</h1>
+      <p>Each store's scorecard grade, goals and projected quarterly bonus.</p>
+    </div>
+    <div class="page-body">
+      <p id="err" role="alert" hidden></p>
+      <div id="view"></div>
+    </div>
+  </main>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+
+  // Build a node. Strings become text nodes, so server and user text never reach innerHTML.
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k in n && k !== 'list') n[k] = v;
+      else n.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
+    return n;
+  }
+
+  // ---------- formatting (pure) ----------
+  const WAIT = 'waiting';
+  const num = v => String(+Number(v).toFixed(1));
+  function fmt(v, m) {
+    if (v == null) return WAIT;
+    const u = m && m.unit;
+    if (u === '%') return num(v) + '%';
+    if (u === '$') return '$' + num(v);
+    return u ? num(v) + ' ' + u : num(v);
+  }
+  const money = n => '$' + Math.round(n).toLocaleString();
+  const day = s => new Date(s + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const gradeChip = g => g == null ? null
+    : el('span', { class: 'chip g' + g, title: 'Grade ' + g + ' of 5' }, String(g));
+
+  // "<Label> is <value>. <gap> more gets a <grade>, GPA goes to <gpa> and the bonus to $<bonus>."
+  // qtd.next carries the target and gap, not the grade; the grade is one above the current one.
+  function whatItTakes(qtd, cfg) {
+    const nx = qtd && qtd.next;
+    if (!nx) return '';
+    const m = cfg.metrics.find(x => x.key === nx.key);
+    if (!m) return '';
+    const grade = (qtd.grades && qtd.grades[nx.key] || 0) + 1;
+    const gap = fmt(nx.gap, m);
+    const tail = nx.bonus == null ? '' : ' and the bonus to ' + money(nx.bonus);
+    return `${m.label} is ${fmt(qtd.values[nx.key], m)}. ${gap} ${m.dir === 'low' ? 'less' : 'more'} gets a ${grade}, GPA goes to ${num(nx.gpa)}${tail}.`;
+  }
+
+  // GPA and bonus cells for one store's qtd.
+  function gpaText(qtd) {
+    if (qtd.gpa == null) return WAIT;
+    return num(qtd.gpa) + (qtd.provisional ? ' provisional' : '');
+  }
+  function coverageText(qtd) {
+    return qtd.provisional && qtd.gpa != null ? Math.round((qtd.coverage || 0) * 100) + '% of weight graded' : '';
+  }
+  function bonusText(qtd) {
+    if (qtd.gpa == null || qtd.bonus == null) return WAIT;
+    return money(qtd.bonus) + (qtd.provisional ? ' provisional' : '');
+  }
+
+  // Quarter periods. shortcut: the API response carries no config.quarters, so assume 3/3/3/4
+  // (Q1 = P1-P3); switch to the config's own list once the summary returns it.
+  function quarterPeriods(quarter, period, cfg) {
+    if (cfg && cfg.quarters && cfg.quarters[quarter]) return cfg.quarters[quarter];
+    const q = quarter || (period <= 3 ? 1 : period <= 6 ? 2 : period <= 9 ? 3 : 4);
+    const r = [[1, 3], [4, 6], [7, 9], [10, 13]][q - 1];
+    const out = [];
+    for (let p = r[0]; p <= r[1]; p++) out.push(p);
+    return out;
+  }
+
+  // ---------- views (pure: data in, node out) ----------
+  function periodPicker(period, onChange) {
+    const sel = el('select', { id: 'periodSel', onchange: e => onChange(Number(e.target.value)) });
+    for (let p = 1; p <= 13; p++) sel.append(el('option', { value: p, selected: p === period }, 'Period ' + p));
+    return el('div', { class: 'no-print' }, el('label', { for: 'periodSel' }, 'Period'), sel);
+  }
+
+  function renderArea(sum, opts) {
+    opts = opts || {};
+    const cfg = sum.config;
+    const root = el('div');
+    root.append(el('div', { class: 'bar' },
+      periodPicker(sum.period, opts.onPeriod || (() => {})),
+      el('span', { class: 'view-sub' }, `FY${sum.year}${sum.quarter ? ', quarter ' + sum.quarter : ''} to date`)));
+
+    if (sum.areas && sum.areas.length) {
+      root.append(el('h2', { class: 'sr-only' }, 'Area rank'),
+        el('ol', { class: 'strip' }, sum.areas.map(a => el('li', null,
+          el('div', { class: 'view-sub' }, `Rank ${a.rank} ${a.areaCoach}`),
+          el('div', { class: 'big' }, a.gpa == null ? WAIT : num(a.gpa))))));
+    }
+
+    const head = el('tr', null,
+      el('th', { scope: 'col' }, 'Rank'),
+      el('th', { scope: 'col', class: 'l' }, 'Store'),
+      el('th', { scope: 'col' }, 'GPA (QTD)'),
+      el('th', { scope: 'col' }, 'Bonus on pace'),
+      cfg.metrics.map(m => el('th', { scope: 'col' }, m.label)),
+      el('th', { scope: 'col', class: 'l' }, 'What it takes'));
+    const rows = sum.stores.map(s => {
+      const q = s.qtd, cov = coverageText(q);
+      return el('tr', null,
+        el('td', { class: 'num' }, s.rank == null ? '' : String(s.rank)),
+        el('th', { scope: 'row' }, el('a', { class: 'lnk', href: '#store/' + s.storeId }, s.storeName || s.storeId),
+          el('span', { class: 'sub' }, s.areaCoach || '')),
+        el('td', null, gpaText(q), cov && el('span', { class: 'sub' }, cov)),
+        el('td', null, bonusText(q), cov && el('span', { class: 'sub' }, cov)),
+        cfg.metrics.map(m => el('td', null, fmt(q.values[m.key], m), gradeChip(q.grades && q.grades[m.key]))),
+        el('td', { class: 'take' }, whatItTakes(q, cfg)));
+    });
+    root.append(el('div', { class: 'wrap' }, el('table', { class: 'aop' },
+      el('caption', { class: 'sr-only' }, 'Stores ranked by quarter-to-date GPA'),
+      el('thead', null, head), el('tbody', null, rows))));
+    return root;
+  }
+
+  function trendSvg(vals, goal, label) {
+    const NS = 'http://www.w3.org/2000/svg', W = 160, H = 40, pad = 4;
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('class', 'trend');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+    const have = vals.filter(v => v != null);
+    const all = have.concat(goal != null ? [goal] : []);
+    if (!all.length) return svg;
+    let lo = Math.min(...all), hi = Math.max(...all);
+    if (hi === lo) { hi += 1; lo -= 1; }
+    const y = v => pad + (hi - v) / (hi - lo) * (H - 2 * pad);
+    const x = i => vals.length < 2 ? W / 2 : pad + i / (vals.length - 1) * (W - 2 * pad);
+    const add = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.append(n); };
+    if (goal != null) add('line', { class: 'goal', x1: 0, x2: W, y1: y(goal), y2: y(goal), 'stroke-width': 1 });
+    const pts = vals.map((v, i) => v == null ? null : [x(i), y(v)]).filter(Boolean);
+    if (pts.length > 1) add('polyline', { class: 'line', points: pts.map(p => p.join(',')).join(' ') });
+    pts.forEach(p => add('circle', { class: 'dot', cx: p[0], cy: p[1], r: 2.5 }));
+    return svg;
+  }
+
+  function metricCard(m, st, period) {
+    const weeks = (st.weeks || []).filter(w => w.period === period);
+    const last = weeks[weeks.length - 1];
+    const goalRow = st.goals && st.goals[m.key] && st.goals[m.key][period];
+    const goal = goalRow && goalRow.goal != null ? goalRow.goal : null;
+    const pv = st.ptd.values[m.key], pace = st.ptd.pace && st.ptd.pace[m.key];
+    const flags = [];
+    if (m.key === 'otd' && (st.qtd.values.otdPreview || st.ptd.values.otdPreview || (last && last.values.otdPreview))) flags.push('preview, not official');
+    if (m.key === 'win' && last && last.values.winPtd) flags.push('period to date');
+    const paceEl = !pace ? el('span', null, WAIT)
+      : el('span', { class: pace.status === 'on' ? 'on' : 'behind' },
+        pace.status === 'on' ? 'on pace' : 'behind by ' + fmt(pace.gap, m));
+    const tv = weeks.map(w => w.values[m.key]);
+    return el('section', { class: 'card' },
+      el('h2', null, m.label),
+      el('div', { class: 'kv' }, el('span', null, 'Quarter to date'),
+        el('span', null, fmt(st.qtd.values[m.key], m), gradeChip(st.qtd.grades && st.qtd.grades[m.key]))),
+      el('div', { class: 'kv' }, el('span', null, 'Period to date'), el('span', null, fmt(pv, m))),
+      el('div', { class: 'kv' }, el('span', null, 'Goal this period'), el('span', null, goal == null ? WAIT : fmt(goal, m))),
+      el('div', { class: 'kv' }, el('span', null, 'Pace'), paceEl),
+      trendSvg(tv, goal, `${m.label} by week this period, goal shown as a dashed line`),
+      el('div', { class: 'kv' }, el('span', null, 'This week alone'),
+        el('span', null, last ? fmt(last.values[m.key], m) : WAIT, last && gradeChip(last.grades && last.grades[m.key]))),
+      el('div', { class: 'kv' }, el('span', null, 'Last pulled'),
+        el('span', null, st.fresh && st.fresh[m.key] ? day(st.fresh[m.key]) : WAIT)),
+      flags.map(f => el('div', { class: 'flag' }, f)));
+  }
+
+  function renderStore(st, cfg, opts) {
+    opts = opts || {};
+    const root = el('div');
+    const take = whatItTakes(st.qtd, cfg), cov = coverageText(st.qtd);
+    root.append(el('div', { class: 'bar' },
+      el('div', null, el('div', { class: 'view-title' }, st.storeName || st.storeId),
+        el('div', { class: 'view-sub' }, `${st.areaCoach || ''} · Period ${st.period}, FY${st.year}`)),
+      el('span', { class: 'spacer' }),
+      periodPicker(st.period, opts.onPeriod || (() => {})),
+      el('a', { class: 'lnk no-print', href: '#' }, 'All stores'),
+      el('a', { class: 'lnk no-print', href: '#goals/' + st.storeId }, 'Set goals'),
+      el('button', { class: 'btn btn-secondary no-print', type: 'button', onclick: opts.onPrint || (() => window.print()) }, 'Print store sheet')));
+    root.append(el('section', { class: 'panel' },
+      el('h2', null, 'Quarter to date'),
+      el('p', null, `GPA ${gpaText(st.qtd)}${cov ? ' (' + cov + ')' : ''}. Bonus on pace ${bonusText(st.qtd)}.`),
+      take && el('p', null, take)));
+    root.append(el('div', { class: 'cards' }, cfg.metrics.map(m => metricCard(m, st, st.period))));
+    const focus = cfg.metrics.filter(m => {
+      const g = st.goals && st.goals[m.key] && st.goals[m.key][st.period];
+      return g && g.focus && g.tactics;
+    });
+    if (focus.length) {
+      root.append(el('section', { class: 'panel' }, el('h2', null, 'Focus tactics'),
+        focus.map(m => el('p', null, el('strong', null, m.label + ': '), st.goals[m.key][st.period].tactics))));
+    }
+    return root;
+  }
+
+  // opts.onSave(payloads) -> Promise of { [metric]: message|null }
+  // opts.onRetention(weekStart, valueText) -> Promise, rejects with Error(message)
+  function renderGoals(st, cfg, periods, opts) {
+    opts = opts || {};
+    const root = el('div');
+    root.append(el('div', { class: 'bar' },
+      el('div', { class: 'view-title' }, `Goals: ${st.storeName || st.storeId}`),
+      el('span', { class: 'spacer' }),
+      el('a', { class: 'lnk', href: '#store/' + st.storeId }, 'Back to store')));
+
+    const unitOf = m => (m.unit === '%' ? '%' : m.unit === '$' ? '$' : m.unit || '');
+    const cell = (m, p) => {
+      const g = st.goals && st.goals[m.key] && st.goals[m.key][p];
+      const v = g && g.goal != null ? String(g.goal) : '';
+      const id = `g-${m.key}-${p}`;
+      return el('td', { class: 'in' },
+        el('label', { class: 'sr-only', for: id }, `${m.label} goal, period ${p}`),
+        el('input', { type: 'text', id, inputMode: 'decimal', value: v, 'data-metric': m.key, 'data-period': p, 'data-orig': v }),
+        el('span', { class: 'unit' }, unitOf(m)));
+    };
+    const rowFor = m => {
+      const cur = st.goals && st.goals[m.key] && st.goals[m.key][st.period];
+      return el('tr', { 'data-row': m.key },
+        el('th', { scope: 'row', class: 'l' }, m.label, el('span', { class: 'rowerr', hidden: true })),
+        periods.map(p => cell(m, p)),
+        el('td', null,
+          el('label', { class: 'sr-only', for: 'f-' + m.key }, `${m.label} focus metric`),
+          el('input', { type: 'checkbox', id: 'f-' + m.key, checked: !!(cur && cur.focus) })),
+        el('td', { class: 'l' },
+          el('label', { class: 'sr-only', for: 't-' + m.key }, `${m.label} tactics`),
+          el('textarea', { id: 't-' + m.key, maxLength: 1000, value: (cur && cur.tactics) || '' })));
+    };
+    const form = el('form', { class: 'goals', novalidate: true },
+      el('div', { class: 'wrap' }, el('table', { class: 'aop' },
+        el('caption', { class: 'sr-only' }, 'Goals by metric and period'),
+        el('thead', null, el('tr', null,
+          el('th', { scope: 'col', class: 'l' }, 'Metric'),
+          periods.map(p => el('th', { scope: 'col' }, 'P' + p)),
+          el('th', { scope: 'col' }, 'Focus'),
+          el('th', { scope: 'col', class: 'l' }, `Tactics, period ${st.period}`))),
+        el('tbody', null, cfg.metrics.map(rowFor)))),
+      el('p', { class: 'muted' }, 'Enter plain numbers in the unit shown. Focus and tactics are saved for the period picked above.'),
+      el('button', { class: 'btn btn-primary', type: 'submit' }, 'Save goals'),
+      el('span', { class: 'rowok', id: 'saveMsg', role: 'status' }));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const payloads = [];
+      cfg.metrics.forEach(m => {
+        const focus = form.querySelector('#f-' + m.key).checked;
+        const tactics = form.querySelector('#t-' + m.key).value;
+        form.querySelectorAll(`input[data-metric="${m.key}"]`).forEach(inp => {
+          const p = Number(inp.dataset.period), text = inp.value.trim();
+          const cur = p === st.period;
+          if (text === inp.dataset.orig && !(cur && text !== '')) return;
+          const old = st.goals && st.goals[m.key] && st.goals[m.key][p];
+          payloads.push({ storeId: st.storeId, year: st.year, period: p, metric: m.key, goal: text,
+            focus: cur ? focus : !!(old && old.focus), tactics: cur ? (tactics || null) : ((old && old.tactics) || null) });
+        });
+      });
+      form.querySelectorAll('.rowerr').forEach(n => { n.hidden = true; n.textContent = ''; });
+      const msg = form.querySelector('#saveMsg');
+      msg.textContent = '';
+      if (!opts.onSave) return;
+      const res = await opts.onSave(payloads);
+      let bad = 0;
+      for (const k in res) if (res[k]) {
+        bad++;
+        const n = form.querySelector(`tr[data-row="${k}"] .rowerr`);
+        n.textContent = res[k]; n.hidden = false;
+      }
+      msg.textContent = bad ? '' : 'Saved.';
+    });
+    root.append(form);
+
+    const last = (st.weeks || [])[(st.weeks || []).length - 1];
+    if (last) {
+      const rm = cfg.metrics.find(m => m.key === 'retention');
+      const rv = last.values && last.values.retention != null ? String(last.values.retention) : '';
+      const rmsg = el('span', { class: 'rowerr', role: 'alert', hidden: true });
+      const rinp = el('input', { type: 'text', id: 'retIn', inputMode: 'decimal', value: rv });
+      const rform = el('form', { class: 'ret', novalidate: true },
+        el('label', { for: 'retIn' }, `${rm ? rm.label : 'Retention'} for the week of ${day(last.weekStart)}`),
+        rinp, el('span', { class: 'unit' }, rm ? unitOf(rm) : '%'),
+        el('button', { class: 'btn btn-secondary', type: 'submit' }, 'Save'), rmsg);
+      rform.addEventListener('submit', async e => {
+        e.preventDefault();
+        rmsg.hidden = true;
+        try {
+          if (opts.onRetention) await opts.onRetention(last.weekStart, rinp.value.trim());
+          rmsg.className = 'rowok'; rmsg.textContent = 'Saved.'; rmsg.hidden = false;
+        } catch (err) { rmsg.className = 'rowerr'; rmsg.textContent = err.message; rmsg.hidden = false; }
+      });
+      root.append(el('section', { class: 'panel', style: 'margin-top:16px' }, el('h2', null, 'Retention entry'), rform));
+    }
+    return root;
+  }
+
+  window.AOP = { renderArea, renderStore, renderGoals, whatItTakes, quarterPeriods, fmt };
+
+  // ---------- controller ----------
+  let period = null, token = 0;
+
+  async function api(path, opts) {
+    const res = await fetch('/api/aop' + path, opts);
+    if (res.status === 401) { window.location.href = '/'; throw new Error('Signed out'); }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+    return body;
+  }
+  const put = (path, body) => api(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const q = () => (period ? '?period=' + period : '');
+  function showError(msg) { $('err').textContent = msg || ''; $('err').hidden = !msg; }
+  function show(node) { $('view').replaceChildren(node); }
+  const setPeriod = p => { period = p; route(); };
+
+  async function route() {
+    const mine = ++token;
+    showError('');
+    const [kind, id] = location.hash.replace(/^#/, '').split('/');
+    try {
+      let node;
+      if (kind === 'store' || kind === 'goals') {
+        const [sum, st] = await Promise.all([api('/summary' + q()), api('/store/' + encodeURIComponent(id) + q())]);
+        if (mine !== token) return;
+        period = st.period;
+        node = kind === 'store'
+          ? renderStore(st, sum.config, { onPeriod: setPeriod })
+          : renderGoals(st, sum.config, quarterPeriods(sum.quarter, st.period, sum.config), {
+              onSave: async payloads => {
+                const res = {};
+                for (const p of payloads) {
+                  try { await put('/goals', p); } catch (e) { res[p.metric] = res[p.metric] || `Period ${p.period}: ${e.message}`; }
+                }
+                return res;
+              },
+              onRetention: (weekStart, value) => put('/actuals', { storeId: st.storeId, weekStart, metric: 'retention', value }),
+            });
+      } else {
+        const sum = await api('/summary' + q());
+        if (mine !== token) return;
+        period = sum.period;
+        node = renderArea(sum, { onPeriod: setPeriod });
+      }
+      show(node);
+    } catch (e) {
+      if (mine !== token) return;
+      // A 403 (no stores) or 409 (not set up) message stands in for the page.
+      $('view').replaceChildren(el('p', { class: 'note' }, e.message));
+    }
+  }
+
+  async function logout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/';
+  }
+
+  async function init() {
+    const res = await fetch('/api/auth/me');
+    const me = await res.json().catch(() => ({}));
+    if (!res.ok || !me.authenticated) { window.location.href = '/'; return; }
+    $('userName').textContent = me.user.name;
+    $('userRole').textContent = String(me.user.role || '').toUpperCase();
+    $('userInitial').textContent = String(me.user.name || '?').charAt(0).toUpperCase();
+    window.addEventListener('hashchange', route);
+    await route();
+  }
+  init();
+</script>
+</body>
+</html>
