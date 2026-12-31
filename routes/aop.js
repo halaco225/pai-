@@ -16,6 +16,7 @@ const KEYS = ['sales_growth', 'cos_var', 'col_var', 'otd', 'win', 'retention'];
 const fail = (res, code, error) => res.status(code).json({ error });
 const wrap = fn => (req, res) => fn(req, res).catch(err => {
   if (err && err.message === 'NO_CONFIG') return fail(res, 409, `The scorecard is not set up for FY${req._aopYear} yet`);
+  if (err && err.message === 'BAD_PERIOD') return fail(res, 400, 'That period is not in the fiscal calendar');
   console.error('[AOP]', err);
   if (!res.headersSent) fail(res, 500, 'Something went wrong');
 });
@@ -53,9 +54,11 @@ router.get('/summary', wrap(async (req, res) => {
   const config = await aopDb.getConfig(fp.year);
   if (!config) return fail(res, 409, `The scorecard is not set up for FY${fp.year} yet`);
   const { a, ids } = await scopeIds(req.session.user);
+  // No stores in scope: the bonus table is not for them.
+  if (!ids.length) return fail(res, 403, 'No stores are assigned to you');
   const built = await aopData.load({ storeIds: ids, ...fp });
 
-  const stores = ids.map(id => ({
+  const stores = ids.filter(id => built[id]).map(id => ({
     storeId: id, storeName: a[id].store_name || null, areaCoach: a[id].area_coach || null,
     qtd: built[id].qtd, ptd: built[id].ptd, rank: null,
   }));

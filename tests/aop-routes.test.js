@@ -84,8 +84,26 @@ describe('summary', () => {
     aopData.load.mockRejectedValue(new Error('NO_CONFIG'));
     expect((await request(app).get('/api/aop/summary' + Q)).status).toBe(409);
   });
-  test('a period outside 1-13 is a 400', async () => {
-    expect((await request(app).get('/api/aop/summary?year=2099&period=14')).status).toBe(400);
+  test.each([['year=abc&period=2'], ['year=2099&period=0'], ['year=2099&period=14']])('?%s is a 400', async qs => {
+    expect((await request(app).get('/api/aop/summary?' + qs)).status).toBe(400);
+  });
+  test('BAD_PERIOD from load is a 400 with the message', async () => {
+    aopData.load.mockRejectedValue(new Error('BAD_PERIOD'));
+    const r = await request(app).get('/api/aop/summary' + Q);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe('That period is not in the fiscal calendar');
+  });
+  test('a user with no stores gets a 403 and no scorecard', async () => {
+    mockUser = { username: 'nobody', name: 'Nobody', role: null, scope: null };
+    const r = await request(app).get('/api/aop/summary' + Q);
+    expect(r.status).toBe(403);
+    expect(JSON.stringify(r.body)).not.toMatch(/amount|tiers/);
+  });
+  test('a store load returned nothing for is skipped', async () => {
+    aopData.load.mockResolvedValue({ '010001': q(3), '010003': q(4) });
+    const r = await request(app).get('/api/aop/summary' + Q);
+    expect(r.status).toBe(200);
+    expect(r.body.stores.map(s => s.storeId)).toEqual(['010001', '010003']);
   });
 });
 
@@ -94,6 +112,10 @@ describe('store', () => {
     const r = await request(app).get('/api/aop/store/010004' + Q);
     expect(r.status).toBe(403);
     expect(aopData.load).not.toHaveBeenCalled();
+  });
+  test('BAD_PERIOD from load is a 400', async () => {
+    aopData.load.mockRejectedValue(new Error('BAD_PERIOD'));
+    expect((await request(app).get('/api/aop/store/010001' + Q)).status).toBe(400);
   });
   test('an in-scope store returns its entry with name and coach', async () => {
     const r = await request(app).get('/api/aop/store/S010001' + Q);
