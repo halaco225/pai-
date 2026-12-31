@@ -33,7 +33,7 @@
   .aop thead th { font-weight: 600; font-size: 14px; color: var(--text-secondary); white-space: nowrap; }
   .aop th[scope=row], .aop th.l, .aop td.l { text-align: left; }
   .aop th[scope=row] { font-weight: 700; }
-  .aop td.take { text-align: left; min-width: 260px; color: var(--text-secondary); }
+  .aop td.take { text-align: left; min-width: 220px; max-width: 320px; white-space: normal; color: var(--text-secondary); }
   .aop .sub { display: block; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
   .chip { display: inline-block; min-width: 24px; padding: 1px 7px; margin-left: 6px; border-radius: 999px; border: 1px solid; font-size: 14px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
   .chip.g5, .chip.g4 { color: var(--success); border-color: var(--success); background: rgba(16,185,129,0.12); }
@@ -153,6 +153,12 @@
     if (u === '$') return '$' + num(v);
     return u ? num(v) + ' ' + u : num(v);
   }
+  const gpa2 = v => Number(v).toFixed(2);
+  // Gaps on percent metrics are percentage points.
+  function fmtGap(v, m) {
+    if (v == null || !m || m.unit !== '%') return fmt(v, m);
+    return num(v) + (num(v) === '1' ? ' point' : ' points');
+  }
   const money = n => '$' + Math.round(n).toLocaleString();
   const day = s => new Date(s + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const gradeChip = g => g == null ? null
@@ -166,15 +172,15 @@
     const m = cfg.metrics.find(x => x.key === nx.key);
     if (!m) return '';
     const grade = (qtd.grades && qtd.grades[nx.key] || 0) + 1;
-    const gap = fmt(nx.gap, m);
+    const gap = fmtGap(nx.gap, m);
     const tail = nx.bonus == null ? '' : ' and the bonus to ' + money(nx.bonus);
-    return `${m.label} is ${fmt(qtd.values[nx.key], m)}. ${gap} ${m.dir === 'low' ? 'less' : 'more'} gets a ${grade}, GPA goes to ${num(nx.gpa)}${tail}.`;
+    return `${m.label} is ${fmt(qtd.values[nx.key], m)}. ${gap} ${m.dir === 'low' ? 'less' : 'more'} gets a ${grade}, GPA goes to ${gpa2(nx.gpa)}${tail}.`;
   }
 
   // GPA and bonus cells for one store's qtd.
   function gpaText(qtd) {
     if (qtd.gpa == null) return WAIT;
-    return num(qtd.gpa) + (qtd.provisional ? ' provisional' : '');
+    return gpa2(qtd.gpa) + (qtd.provisional ? ' provisional' : '');
   }
   function coverageText(qtd) {
     return qtd.provisional && qtd.gpa != null ? Math.round((qtd.coverage || 0) * 100) + '% of weight graded' : '';
@@ -198,8 +204,8 @@
   // ---------- views (pure: data in, node out) ----------
   function periodPicker(period, onChange) {
     const sel = el('select', { id: 'periodSel', onchange: e => onChange(Number(e.target.value)) });
-    for (let p = 1; p <= 13; p++) sel.append(el('option', { value: p, selected: p === period }, 'Period ' + p));
-    return el('div', { class: 'no-print' }, el('label', { for: 'periodSel' }, 'Period'), sel);
+    for (let p = 1; p <= 13; p++) sel.append(el('option', { value: p, selected: p === period }, 'P' + p));
+    return el('div', { class: 'no-print' }, el('label', { class: 'sr-only', for: 'periodSel' }, 'Period'), sel);
   }
 
   function renderArea(sum, opts) {
@@ -214,7 +220,7 @@
       root.append(el('h2', { class: 'sr-only' }, 'Area rank'),
         el('ol', { class: 'strip' }, sum.areas.map(a => el('li', null,
           el('div', { class: 'view-sub' }, `Rank ${a.rank} ${a.areaCoach}`),
-          el('div', { class: 'big' }, a.gpa == null ? WAIT : num(a.gpa))))));
+          el('div', { class: 'big' }, a.gpa == null ? WAIT : gpa2(a.gpa))))));
     }
 
     const head = el('tr', null,
@@ -266,26 +272,28 @@
 
   function metricCard(m, st, period) {
     const weeks = (st.weeks || []).filter(w => w.period === period);
-    const last = weeks[weeks.length - 1];
+    // latest week of this period that has a value for this metric
+    const last = weeks.filter(w => w.values[m.key] != null).pop();
     const goalRow = st.goals && st.goals[m.key] && st.goals[m.key][period];
     const goal = goalRow && goalRow.goal != null ? goalRow.goal : null;
     const pv = st.ptd.values[m.key], pace = st.ptd.pace && st.ptd.pace[m.key];
     const flags = [];
     if (m.key === 'otd' && (st.qtd.values.otdPreview || st.ptd.values.otdPreview || (last && last.values.otdPreview))) flags.push('preview, not official');
-    if (m.key === 'win' && last && last.values.winPtd) flags.push('period to date');
-    const paceEl = !pace ? el('span', null, WAIT)
+    const toDate = last && ((m.key === 'win' && last.values.winPtd) || (m.key === 'otd' && last.values.otdPreview));
+    if (m.key === 'win' && toDate) flags.push('period to date');
+    const paceEl = !pace ? el('span', null, goal == null ? 'not set' : WAIT)
       : el('span', { class: pace.status === 'on' ? 'on' : 'behind' },
-        pace.status === 'on' ? 'on pace' : 'behind by ' + fmt(pace.gap, m));
+        pace.status === 'on' ? 'on pace' : 'behind by ' + fmtGap(pace.gap, m));
     const tv = weeks.map(w => w.values[m.key]);
     return el('section', { class: 'card' },
       el('h2', null, m.label),
       el('div', { class: 'kv' }, el('span', null, 'Quarter to date'),
         el('span', null, fmt(st.qtd.values[m.key], m), gradeChip(st.qtd.grades && st.qtd.grades[m.key]))),
       el('div', { class: 'kv' }, el('span', null, 'Period to date'), el('span', null, fmt(pv, m))),
-      el('div', { class: 'kv' }, el('span', null, 'Goal this period'), el('span', null, goal == null ? WAIT : fmt(goal, m))),
+      el('div', { class: 'kv' }, el('span', null, 'Goal this period'), el('span', null, goal == null ? 'not set' : fmt(goal, m))),
       el('div', { class: 'kv' }, el('span', null, 'Pace'), paceEl),
       trendSvg(tv, goal, `${m.label} by week this period, goal shown as a dashed line`),
-      el('div', { class: 'kv' }, el('span', null, 'This week alone'),
+      el('div', { class: 'kv' }, el('span', null, last ? `Week ${last.week}${toDate ? ', period to date' : ' alone'}` : 'This week alone'),
         el('span', null, last ? fmt(last.values[m.key], m) : WAIT, last && gradeChip(last.grades && last.grades[m.key]))),
       el('div', { class: 'kv' }, el('span', null, 'Last pulled'),
         el('span', null, st.fresh && st.fresh[m.key] ? day(st.fresh[m.key]) : WAIT)),
@@ -394,7 +402,9 @@
     });
     root.append(form);
 
-    const last = (st.weeks || [])[(st.weeks || []).length - 1];
+    const wk = st.weeks || [];
+    const today = new Date().toISOString().slice(0, 10);
+    const last = wk.filter(w => w.weekStart <= today).pop() || wk[0];
     if (last) {
       const rm = cfg.metrics.find(m => m.key === 'retention');
       const rv = last.values && last.values.retention != null ? String(last.values.retention) : '';

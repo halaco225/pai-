@@ -61,7 +61,7 @@ describe('summary', () => {
     expect(r.status).toBe(200);
     expect(aopData.load).toHaveBeenCalledWith({ storeIds: ['010001', '010002', '010003'], year: 2099, period: 2 });
     expect(r.body.stores.map(s => [s.storeId, s.rank])).toEqual([['010001', 2], ['010002', 3], ['010003', 1]]);
-    expect(r.body).toMatchObject({ year: 2099, period: 2, quarter: 1, config: { metrics: cfg.metrics, bonus: cfg.bonus } });
+    expect(r.body).toMatchObject({ year: 2099, period: 2, quarter: 1, config: { metrics: cfg.metrics, bonus: cfg.bonus, quarters: cfg.quarters } });
     expect(r.body.stores[0]).toMatchObject({ storeName: 'Store One', areaCoach: 'Coach A' });
     expect(JSON.stringify(r.body)).not.toMatch(/Store Four|Coach B/);
   });

@@ -78,7 +78,7 @@ router.get('/summary', wrap(async (req, res) => {
   for (const x of areas) x.rank = ar.get(x);
   areas.sort((x, y) => x.rank - y.rank);
 
-  res.json({ ...fp, quarter: quarterOf(fp.period, config), config: { metrics: config.metrics, bonus: config.bonus }, stores, areas });
+  res.json({ ...fp, quarter: quarterOf(fp.period, config), config: { metrics: config.metrics, bonus: config.bonus, quarters: config.quarters }, stores, areas });
 }));
 
 router.get('/store/:id', wrap(async (req, res) => {
