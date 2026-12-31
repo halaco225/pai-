@@ -35,7 +35,8 @@ function load(file) {
 
 // "AYVAZ Master Alignment P10 REV 092926.xlsx" → "P10 REV 092926"
 function revFromFilename(file) {
-  const m = path.basename(file).match(/P\d+\s*REV\s*\d+/i);
+  // REV is optional: the P12 workbook arrived as "…P12 110326 (1).xlsx".
+  const m = path.basename(file).match(/P\d+\s*(?:REV\s*)?\d{6}/i);
   return m ? m[0].replace(/\s+/g, ' ') : 'UNKNOWN REV';
 }
 
