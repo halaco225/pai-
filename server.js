@@ -104,6 +104,12 @@ app.get('/dashboard', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'dashboard.html'));
 });
 
+// The one door to the two recap tools below; both keep their own page.
+app.get('/recap-builder', (req, res) => {
+  if (!req.session.user) return res.redirect('/');
+  res.sendFile(path.join(__dirname, 'public', 'recap-builder.html'));
+});
+
 app.get('/pl-analyzer', (req, res) => {
   if (!req.session.user) return res.redirect('/');
   res.sendFile(path.join(__dirname, 'public', 'pl-analyzer.html'));

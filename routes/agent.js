@@ -31,7 +31,7 @@ router.post('/ask', async (req, res) => {
     // Pulling it out here, against the real list of routes, means a made-up
     // page becomes no button rather than a dead link.
     const ROUTES = ['/dashboard', '/intel', '/velocity', '/tracker', '/audits',
-                    '/pl-analyzer', '/weekly-recap'];
+                    '/recap-builder', '/pl-analyzer', '/weekly-recap'];
     let go = null;
     const text = answer.replace(/^\s*GO:\s*(\S+)\s*$/im, (line, route) => {
       if (ROUTES.includes(route)) { go = route; return ''; }

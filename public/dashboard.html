@@ -27,6 +27,9 @@
     overflow: hidden;
   }
 
+  /* Unstyled, these were the browser's visited-link purple on near-black. */
+  #accountLinks a { color: var(--text-primary); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  #accountLinks a:hover { color: var(--accent); }
   .module-card:hover {
     border-color: var(--accent);
     background: var(--surface-2);
@@ -139,30 +142,8 @@
         Dashboard
       </a>
       <div class="nav-section-label">Modules</div>
-      <a href="/pl-analyzer" class="nav-item">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-        P&L Analyzer
-      </a>
-      <a href="/intel" class="nav-item">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        Daily Intel
-      </a>
-      <a href="/weekly-recap" class="nav-item">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
-        Weekly Recap
-      </a>
-      <a href="/velocity" class="nav-item">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
-        Velocity
-      </a>
-      <a href="/tracker" class="nav-item">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-        Tracker
-      </a>
-      <a href="/audits" class="nav-item">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 2h6a2 2 0 0 1 2 2v1h2a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a2 2 0 0 1 2-2z"/><path d="M9 13l2 2 4-4"/></svg>
-        Auditor
-      </a>
+      <div data-pai-nav></div>
+      <script src="/js/nav.js"></script>
     </nav>
     <div class="sidebar-footer">
       <div class="sidebar-user">
@@ -235,26 +216,6 @@
           <div class="module-cta">Open Module →</div>
         </a>
 
-        <!-- P&L Module -->
-        <a href="/pl-analyzer" class="module-card">
-          <div class="module-icon">📊</div>
-          <div>
-            <h3>P&L Analyzer</h3>
-            <p>Upload a period-end P&L file and get an AI-powered financial review with actionable insights. Export as a branded PowerPoint.</p>
-          </div>
-          <div class="module-cta">Open Module →</div>
-        </a>
-
-        <!-- Weekly Recap Module -->
-        <a href="/weekly-recap" class="module-card">
-          <div class="module-icon">📋</div>
-          <div>
-            <h3>Weekly Recap Deck</h3>
-            <p>Upload 6 weekly report files and P.AI builds your 13-slide region recap PowerPoint — ready to present.</p>
-          </div>
-          <div class="module-cta">Open Module →</div>
-        </a>
-
         <!-- FRS Review Module -->
         <a href="/frs" class="module-card">
           <div class="module-icon">🧾</div>
@@ -274,19 +235,29 @@
           </div>
           <div class="module-cta">Open Module →</div>
         </a>
+
+        <!-- Recap Builder: the P&L Analyzer and the Weekly Recap Deck, behind one card -->
+        <a href="/recap-builder" class="module-card">
+          <div class="module-icon">📊</div>
+          <div>
+            <h3>Recap Builder</h3>
+            <p>Build a recap deck from your files. Choose a period-end P&amp;L analysis and recap, or a weekly analysis and 13-slide region recap.</p>
+          </div>
+          <div class="module-cta">Open Module →</div>
+        </a>
       </div>
 
       <!-- Master Alignment File Management -->
       <div class="card" id="alignmentCard">
         <div class="card-title">Master Alignment File</div>
         <div style="font-size:13px;padding:8px 12px;border-radius:6px;background:#e8f5e9;color:#2E7D32;">
-          <strong>&#10003; Alignment active — P5 REV 042326 (April 2026).</strong> All 388 stores, ACs, and RGMs are built into P.AI and applied automatically.
+          <strong>&#10003; Alignment active — P12 110326 (November 2026).</strong> All 363 stores, ACs, and RGMs are built into P.AI and applied automatically.
         </div>
       </div>
 
       <div class="card" id="accountCard">
         <div class="card-title">Your account</div>
-        <p style="color: var(--text-secondary); font-size: 13px; line-height: 1.8;">
+        <p id="accountLinks" style="color: var(--text-secondary); font-size: 13px; line-height: 1.8;">
           <a href="/change-password">Change your password</a>
           <span id="adminLinkWrap" style="display:none;"> &nbsp;&middot;&nbsp; <a href="/admin/users">Manage user access</a></span>
         </p>

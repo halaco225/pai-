@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>P.AI — Recap Builder</title>
+<link rel="stylesheet" href="/css/styles.css" />
+<style>
+  /* Same card as the dashboard's module grid. */
+  .dash-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+  .module-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 32px; text-decoration: none; color: inherit;
+    display: flex; flex-direction: column; gap: 16px; transition: all 0.2s;
+  }
+  .module-card:hover { border-color: var(--accent); background: var(--surface-2); transform: translateY(-2px); }
+  .module-icon {
+    width: 52px; height: 52px; background: var(--accent-glow);
+    border: 1px solid rgba(227,24,55,0.2); border-radius: 12px;
+    display: flex; align-items: center; justify-content: center; font-size: 24px;
+  }
+  .module-card h3 { font-size: 18px; font-weight: 800; color: var(--text-primary); letter-spacing: -0.3px; }
+  .module-card p { font-size: 14px; color: var(--text-secondary); line-height: 1.6; }
+  .module-cta { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 1px; text-transform: uppercase; margin-top: auto; }
+  @media (max-width: 800px) { .dash-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-text">P<span>.AI</span></div>
+      <div class="logo-sub">Ayvaz Pizza LLC</div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Navigation</div>
+      <a href="/dashboard" class="nav-item">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Dashboard
+      </a>
+      <div class="nav-section-label">Modules</div>
+      <div data-pai-nav></div>
+      <script src="/js/nav.js"></script>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar" id="userInitial">?</div>
+        <div class="user-info">
+          <div class="user-name" id="userName">Loading...</div>
+          <div class="user-role" id="userRole"></div>
+        </div>
+        <button class="btn-logout" onclick="logout()" title="Sign out" aria-label="Sign out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content">
+    <div class="page-header">
+      <h1>Recap Builder</h1>
+      <p>Pick what you are recapping. Each one reads your files and builds the deck.</p>
+    </div>
+
+    <div class="page-body">
+      <div class="dash-grid">
+        <a href="/pl-analyzer" class="module-card">
+          <div class="module-icon">📊</div>
+          <div>
+            <h3>P&amp;L Analyzer and Recap</h3>
+            <p>Upload a period-end P&amp;L file and get a financial review with actionable insights. Export as a branded PowerPoint or a 1-pager.</p>
+          </div>
+          <div class="module-cta">Start a P&amp;L recap →</div>
+        </a>
+
+        <a href="/weekly-recap" class="module-card">
+          <div class="module-icon">📋</div>
+          <div>
+            <h3>Weekly Analyzer and Recap</h3>
+            <p>Upload the 6 weekly report files and P.AI builds your 13-slide region recap PowerPoint, ready to present.</p>
+          </div>
+          <div class="module-cta">Start a weekly recap →</div>
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const ROLES = { rdo: 'RDO / Region Coach', area_coach: 'Area Coach', vp: 'VP Operations' };
+
+  async function init() {
+    const res = await fetch('/api/auth/me');
+    if (!res.ok) { window.location.href = '/'; return; }
+    const data = await res.json();
+    if (!data.authenticated) { window.location.href = '/'; return; }
+    const u = data.user || {};
+    const name = u.name || u.email || 'Unknown';
+    document.getElementById('userName').textContent = name;
+    document.getElementById('userRole').textContent = ROLES[u.role] || u.role || '';
+    document.getElementById('userInitial').textContent =
+      name.split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0, 2) || '?';
+  }
+
+  async function logout() {
+    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+    window.location.href = '/';
+  }
+
+  init();
+</script>
+<script src="/js/pai-agent.js" defer></script>
+</body>
+</html>
