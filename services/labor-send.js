@@ -21,9 +21,9 @@ function normEmail(raw) {
 // how much fits in a text.
 function message({ storeName, label, range, forecast, target, up, down, sender, first }) {
   const pct = (target / forecast * 100).toFixed(1);
-  let s = `${storeName} ${label} labor (${range}): forecast ${money(forecast)}, hourly labor target ${money(target)} (${pct}%).`;
-  if (up && down) s += ` If sales hit ${money(up.sales)} the target is ${money(up.target)}; at ${money(down.sales)} it is ${money(down.target)}.`;
-  s += ` - ${sender}`;
+  let s = `${storeName} ${label} (${range}): your HotSchedules labor target is ${money(target)} (${pct}%) on forecast sales of ${money(forecast)}.`;
+  if (up && down) s += ` At ${money(up.sales)} it is ${money(up.target)}; at ${money(down.sales)}, ${money(down.target)}.`;
+  s += ` Text me once your schedule is finalized so I can review it. - ${sender}`;
   if (first) s += ' Reply STOP to opt out.';
   return s;
 }

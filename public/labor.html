@@ -499,7 +499,7 @@
             : kv('In hand', `${money(s.ptd.diff)} with ${data.weeksLeft} ${data.weeksLeft === 1 ? 'week' : 'weeks'} left`)) : null,
           s.pace ? kv(`This week, ${s.pace.days} ${s.pace.days === 1 ? 'day' : 'days'} in`, `labor ${s.pace.laborPct.toFixed(1)}% · target ${s.pace.targetPct.toFixed(1)}%`) : null,
           s.accuracy ? kv(`Forecast vs actual sales, ${s.accuracy.weeks} ${s.accuracy.weeks === 1 ? 'week' : 'weeks'}`, offBy(s.accuracy.pct)) : null) : null,
-        el('div', null, el('h3', null, 'Who gets the target'), contactsBox(s)))))));
+        el('div', null, el('h3', null, 'Send this target'), contactsBox(s)))))));
   }
 
   // Planned share of sales for each role this week, beside what FRS says it actually was.
@@ -523,16 +523,31 @@
     ];
   }
 
+  let sentNote = null;
   function contactsBox(s) {
     const kind = el('select', { 'aria-label': 'Text or email' }, el('option', { value: 'sms' }, 'Text'), el('option', { value: 'email' }, 'Email'));
     const addr = el('input', { type: 'text', placeholder: 'Phone or email', 'aria-label': 'Phone number or email address', 'data-share-edit': 'contact-address' });
-    const label = el('input', { type: 'text', placeholder: 'Label, e.g. RGM', 'aria-label': 'Label', maxLength: 60, style: 'max-width:130px' });
+    const label = el('input', { type: 'text', placeholder: 'Name, e.g. Maria RGM', 'aria-label': 'Label', maxLength: 60, style: 'max-width:130px' });
     const add = async () => {
       if (!addr.value.trim()) { showError('Enter a phone number or an email address'); return; }
       // An address with an @ is an email whatever the menu says.
       const k = addr.value.includes('@') ? 'email' : kind.value;
       try { await send('POST', '/contact', { storeId: s.storeId, kind: k, address: addr.value, label: label.value }); showError(''); await load(data.week.weekStart); }
       catch (e) { showError(e.message); }
+    };
+    // One store, straight from its breakdown: save whoever was just typed in, show the exact message, then send.
+    const sendOne = async () => {
+      const ws = data.week.weekStart;
+      try {
+        if (addr.value.trim()) await send('POST', '/contact', { storeId: s.storeId, kind: addr.value.includes('@') ? 'email' : kind.value, address: addr.value, label: label.value });
+        const o = (await api(`/week/${ws}/send`)).stores.find(x => x.storeId === s.storeId);
+        if (!o || o.held) { await load(ws); showError(o ? `${s.storeName || s.storeId}: ${o.held}` : 'Not one of your stores'); return; }
+        if (!window.confirm(`Send this to ${o.to.map(c => c.address + (c.label ? ` (${c.label})` : '')).join(', ')}?\n\n${o.body}${o.stopLine ? '\n\nA first text to a new number also ends with "Reply STOP to opt out."' : ''}`)) { await load(ws); return; }
+        const r = await send('POST', `/week/${ws}/send`, { storeIds: [s.storeId] });
+        const bad = r.results.filter(x => !x.ok);
+        sentNote = { storeId: s.storeId, bad: bad.length > 0, text: bad.length ? bad.map(x => `${x.address}: ${x.error}`).join(' · ') : `Sent to ${r.results.length} ${r.results.length === 1 ? 'contact' : 'contacts'}.` };
+        showError(''); data = r.week; render();
+      } catch (e) { showError(e.message); }
     };
     return [
       ...(s.contacts.length ? s.contacts.map(c => el('div', { class: 'contact' },
@@ -543,7 +558,10 @@
           try { await api('/contact/' + c.id, { method: 'DELETE' }); await load(data.week.weekStart); } catch (e) { showError(e.message); }
         } }, '✕')))
         : [el('p', { class: 'kv' }, 'No one saved yet.')]),
-      el('div', { class: 'addc' }, kind, addr, label, el('button', { class: 'btn btn-secondary', onclick: add }, 'Add')),
+      el('div', { class: 'addc' }, kind, addr, label, el('button', { class: 'btn btn-secondary', onclick: add }, 'Save')),
+      s.target && data.canSend ? el('button', { class: 'btn btn-primary', style: 'margin-top:10px', onclick: sendOne }, s.sentAt ? 'Send target again' : 'Send target') : null,
+      s.sentAt ? el('p', { class: 'kv' }, `Last sent ${when(s.sentAt)}`) : null,
+      sentNote && sentNote.storeId === s.storeId ? el('p', { class: 'kv', role: 'status', style: sentNote.bad ? 'color:var(--danger)' : 'color:var(--success, #34d399)' }, sentNote.text) : null,
     ];
   }
 

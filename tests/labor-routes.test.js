@@ -252,15 +252,16 @@ describe('sending targets', () => {
     const s = (await preview()).body.stores[0];
     const t = x => '$' + Math.round(math.target(plan, settings, x, 2).total).toLocaleString('en-US');
     expect(s.held).toBeNull();
-    expect(s.body).toBe(`Store One P1 W2 labor (Jan 5-Jan 11): forecast $10,000, hourly labor target ${t(10000)} (${(math.target(plan, settings, 10000, 2).total / 100).toFixed(1)}%). If sales hit $11,000 the target is ${t(11000)}; at $9,000 it is ${t(9000)}. - Coach`);
+    expect(s.body).toBe(`Store One P1 W2 (Jan 5-Jan 11): your HotSchedules labor target is ${t(10000)} (${(math.target(plan, settings, 10000, 2).total / 100).toFixed(1)}%) on forecast sales of $10,000. At $11,000 it is ${t(11000)}; at $9,000, ${t(9000)}. Text me once your schedule is finalized so I can review it. - Coach`);
     expect(s.to.map(c => c.address)).toEqual(['+15552010101', 'store@example.com']);
     expect(sender.sendSms).not.toHaveBeenCalled();
   });
 
-  test('a store is held back until it is approved and has someone to send to', async () => {
-    db.getWeekRows.mockResolvedValue({ '010001': { schedDollars: 2000 } });
-    expect((await preview()).body.stores[0].held).toBe('Not approved yet');
-    db.getWeekRows.mockResolvedValue(approved);
+  test('a target goes out before there is a schedule or a tick; a store is held only with no target or no one to send to', async () => {
+    db.getWeekRows.mockResolvedValue({});
+    expect((await preview()).body.stores[0]).toMatchObject({ held: null, alreadySent: false });
+    db.getPlan.mockResolvedValueOnce({});
+    expect((await preview()).body.stores[0].held).toBe('No target yet');
     db.getContacts.mockResolvedValue([]);
     expect((await preview()).body.stores[0].held).toBe('No contact saved');
     db.getContacts.mockResolvedValue([{ ...phone, optedOut: true }]);

@@ -33,7 +33,8 @@ test('the message fits in two text segments, in plain characters, even at its lo
   });
   expect(m.length).toBeLessThanOrEqual(320);
   expect(m).toMatch(/^[\x20-\x7E]+$/);
-  expect(m).toContain('forecast $117,712, hourly labor target $19,877 (16.9%)');
+  expect(m).toContain('your HotSchedules labor target is $19,877 (16.9%) on forecast sales of $117,712.');
+  expect(m).toContain('Text me once your schedule is finalized so I can review it.');
   expect(m.endsWith('- Christopher Reply STOP to opt out.')).toBe(true);
 });
 

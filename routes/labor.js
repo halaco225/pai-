@@ -264,7 +264,7 @@ async function build(user, week) {
       c.stores++;
       if (s.scheduled == null) c.needsSchedule++;
       if (!['approved', 'sent'].includes(s.status)) c.notApproved++;
-      if (s.status !== 'sent') c.notSent++;
+      if (!s.sentAt) c.notSent++;
     }
     out.notDone = [...by.values()].sort((x, y) => x.coach.localeCompare(y.coach));
   }
@@ -394,7 +394,8 @@ async function outbox(user, week) {
   const texted = new Set(await db.reachedBefore(data.stores.flatMap(s => s.contacts.filter(c => c.kind === 'sms').map(c => c.address))));
   return data.stores.map(s => {
     const to = s.contacts.filter(c => !c.optedOut && data.channels[c.kind]);
-    const held = !['approved', 'sent'].includes(s.status) ? 'Not approved yet'
+    // The target goes out first and the schedule is built to it, so sending waits on neither a schedule nor a tick.
+    const held = !s.target ? 'No target yet'
       : !s.contacts.length ? 'No contact saved'
       : !to.length ? 'No contact can be reached' : null;
     const at = d => s.ladder.find(r => r.sales === s.forecast + d);
@@ -404,7 +405,7 @@ async function outbox(user, week) {
       sender: String(user.name || '').split(' ')[0], first,
     }) : null);
     return {
-      storeId: s.storeId, storeName: s.storeName, held, alreadySent: s.status === 'sent', body: text(false),
+      storeId: s.storeId, storeName: s.storeName, held, alreadySent: !!s.sentAt, body: text(false),
       plan: { storeId: s.storeId, forecast: s.forecast, daasPct: s.daasPct, scheduled: s.scheduled, target: s.target ? s.target.total : null },
       stopLine: to.some(c => c.kind === 'sms' && !texted.has(c.address)),
       to: to.map(c => ({ ...c, body: text(c.kind === 'sms' && !texted.has(c.address)) })),
