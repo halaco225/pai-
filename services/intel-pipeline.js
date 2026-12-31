@@ -249,6 +249,12 @@ async function runIntelPipeline(targetDate) {
     results.steps.winScore = wr.written > 0
       ? { success: true, ...wr }
       : { success: false, error: `Win Score pull wrote no store rows (period ending ${wr.periodEnd || 'unknown'})`, ...wr };
+    if (wr.written > 0) {
+      try { // AOP keeps the as-of-this-week Win Score; a failure here must not fail the pull
+        const { easternDay } = require('./frs-pull');
+        await require('./aop-db').snapshotWin(require('./frs-week').weekFromDate(easternDay(new Date())).weekStart);
+      } catch (e) { console.error('[Intel Pipeline] AOP win snapshot failed:', e.message); }
+    }
   } catch (err) {
     console.error('[Intel Pipeline] WIN score error:', err.message);
     results.steps.winScore = { success: false, error: err.message };

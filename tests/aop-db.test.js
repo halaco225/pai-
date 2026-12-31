@@ -64,3 +64,24 @@ test('saveConfig and saveActual upsert', async () => {
   expect(q.mock.calls[1][0]).toContain('ON CONFLICT (store_id, week_start, metric) DO UPDATE');
   expect(q.mock.calls[1][1]).toEqual(['012345', '2099-01-06', 'm', 1, 2, 'csr', 'u']);
 });
+
+test('getWinPeriods normalises ids and drops other stores', async () => {
+  q.mockResolvedValueOnce({ rows: [
+    { store_id: 'S012345 - Street', period_end: '2027-01-25', win_score: '61.5', survey_count: 12 },
+    { store_id: '999999', period_end: '2027-01-25', win_score: '70', survey_count: 3 }] });
+  expect(await aop.getWinPeriods(['012345'], '2027-01-01', '2027-01-31'))
+    .toEqual([{ storeId: '012345', periodEnd: '2027-01-25', value: 61.5, weight: 12 }]);
+});
+
+test('snapshotWin is one upsert into aop_actuals, and a no-op without a pool', async () => {
+  await aop.snapshotWin('2027-01-05');
+  expect(q).toHaveBeenCalledTimes(1);
+  const [sql, args] = q.mock.calls[0];
+  expect(sql).toContain('INSERT INTO aop_actuals');
+  expect(sql).toContain('ON CONFLICT (store_id, week_start, metric) DO UPDATE');
+  expect(args).toEqual(['2027-01-05']);
+  getPool.mockReturnValue(null);
+  q.mockClear();
+  await aop.snapshotWin('2027-01-05');
+  expect(q).not.toHaveBeenCalled();
+});
