@@ -27,8 +27,15 @@ function weeksOf(year, periods) {
 
 const periodSpan = (year, period) => FISCAL_PERIODS.find(p => p.year === year && p.period === period);
 
+// Periods of the quarter up to and including `period`; BAD_PERIOD if the calendar or config lacks it.
+function quarterPeriods(year, period, config) {
+  const q = quarterOf(period, config);
+  if (q === null || !periodSpan(year, period)) throw new Error('BAD_PERIOD');
+  return config.quarters[q].filter(p => p <= period);
+}
+
 function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], goals = [], winPeriods = [] }) {
-  const qPeriods = config.quarters[quarterOf(period, config)].filter(p => p <= period);
+  const qPeriods = quarterPeriods(year, period, config);
   const qWeeks = weeksOf(year, qPeriods);
   const frs = {}, act = {}, win = {};
   for (const [ws, rows] of Object.entries(frsByWeek)) for (const r of rows || []) {
@@ -69,7 +76,7 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
     const wk = Object.fromEntries(qWeeks.map(w => [w.weekStart, weekValues(w.weekStart)]));
 
     // Roll a run of weeks up. otd: true weekly csr actuals if any, else the latest week's PTD figure.
-    const roll = (weeks, k) => {
+    const roll = weeks => {
       const g = growth(weeks.map(w => ({ sales: f(w.weekStart, 'net_sales'), ly: f(w.weekStart, 'ly_sales') })));
       return g === null ? null : g * 100;
     };
@@ -88,7 +95,8 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
       const s = periodSpan(year, p);
       const rows = (win[sid] || []).filter(w => s && w.periodEnd >= s.start && w.periodEnd <= s.end).sort((x, y) => (x.periodEnd < y.periodEnd ? -1 : 1));
       const r = rows[rows.length - 1];
-      return r ? { value: r.value, weight: r.weight } : { value: null, weight: null };
+      // A zero or missing survey count means unknown, not no say: weight 1.
+      return r ? { value: r.value, weight: r.weight || 1 } : { value: null, weight: null };
     };
     const periodValues = p => {
       const ws = qWeeks.filter(w => w.period === p);
@@ -103,7 +111,8 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
     const ps = qPeriods.map(periodValues);
     const qtdValues = {
       sales_growth: roll(qWeeks), cos_var: wvar(qWeeks, 'cos_var_pct'), col_var: wvar(qWeeks, 'total_labor_var_pct'),
-      otd: weighted(ps.map(x => ({ value: x.o.value, weight: x.o.weight }))),
+      // shortcut: if any period lacks guest_count, all periods weigh equally; upgrade if that bites.
+      otd: weighted(ps.map(x => ({ value: x.o.value, weight: ps.every(y => y.o.value === null || y.o.weight) ? x.o.weight : 1 }))),
       win: weighted(ps.map(x => ({ value: x.w.value, weight: x.w.weight }))),
       retention: latest(qWeeks, 'retention'),
     };
@@ -128,7 +137,7 @@ async function load({ storeIds, year, period }) {
   const config = await aopDb.getConfig(year);
   if (!config) throw new Error('NO_CONFIG');
   const ids = storeIds.map(normStoreId).filter(Boolean);
-  const qPeriods = config.quarters[quarterOf(period, config)].filter(p => p <= period);
+  const qPeriods = quarterPeriods(year, period, config);
   const weeks = weeksOf(year, qPeriods);
   const spans = qPeriods.map(p => periodSpan(year, p));
   const [rows, actuals, goals, winPeriods] = await Promise.all([

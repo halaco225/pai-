@@ -1,6 +1,9 @@
 // Invented config and numbers, not the real policy.
 jest.mock('../services/db', () => ({ getPool: jest.fn() }));
-const { weeksOf, build } = require('../services/aop-data');
+jest.mock('../services/aop-db', () => ({ getConfig: jest.fn(), getActuals: jest.fn(), getGoals: jest.fn(), getWinPeriods: jest.fn() }));
+jest.mock('../services/frs-db', () => ({ getValues: jest.fn() }));
+const aopDb = require('../services/aop-db');
+const { weeksOf, build, load } = require('../services/aop-data');
 
 const cfg = { year: 2027, quarters: { 1: [1, 2, 3], 2: [4, 5, 6], 3: [7, 8, 9], 4: [10, 11, 12, 13] },
   metrics: [
@@ -73,4 +76,38 @@ test('goals come back keyed by metric and period, and pace uses the period goal'
     winPeriods: [{ storeId: S, periodEnd: '2027-01-25', value: 62, weight: 1 }] });
   expect(r.goals.win[1]).toEqual({ goal: 60, focus: true, tactics: 't' });
   expect(r.ptd.pace.win.status).toBe('on');
+});
+
+test('a period outside the calendar or the config is BAD_PERIOD', () => {
+  expect(() => build({ storeIds: [S], year: 2027, period: 14, config: cfg })).toThrow('BAD_PERIOD');
+  expect(() => build({ storeIds: [S], year: 2027, period: 13, config: { ...cfg, quarters: { 1: [1, 2, 3] } } })).toThrow('BAD_PERIOD');
+});
+
+describe('win weighting', () => {
+  const p2 = o => build({ storeIds: [S], year: 2027, period: 2, config: cfg, ...o })[S];
+  test('a zero survey count counts as weight 1 in the quarter', () => {
+    const r = p2({ winPeriods: [
+      { storeId: S, periodEnd: '2027-01-25', value: 70, weight: 0 },
+      { storeId: S, periodEnd: '2027-02-22', value: 50, weight: 10 }] });
+    expect(r.qtd.values.win).toBeCloseTo((70 + 500) / 11);
+  });
+  test('a lone zero-count period is its own score', () => {
+    expect(run({ winPeriods: [{ storeId: S, periodEnd: '2027-01-25', value: 70, weight: 0 }] }).qtd.values.win).toBe(70);
+  });
+});
+
+test('ptd otd is the latest FRS week of the period', () => {
+  const r = run({ frsByWeek: { [WK1]: [fr('otd', 15)], [WK2]: [fr('otd', 12)] } });
+  expect(r.ptd.values.otd).toBe(12);
+});
+
+describe('load', () => {
+  test('no config is NO_CONFIG', async () => {
+    aopDb.getConfig.mockResolvedValue(null);
+    await expect(load({ storeIds: [S], year: 2027, period: 1 })).rejects.toThrow('NO_CONFIG');
+  });
+  test('a config without the period in a quarter is BAD_PERIOD', async () => {
+    aopDb.getConfig.mockResolvedValue({ ...cfg, quarters: { 1: [1, 2, 3] } });
+    await expect(load({ storeIds: [S], year: 2027, period: 13 })).rejects.toThrow('BAD_PERIOD');
+  });
 });
