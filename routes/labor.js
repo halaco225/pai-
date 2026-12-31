@@ -46,7 +46,11 @@ function hsState(week, hs) {
   // Worth asking about from a week ahead until two weeks after it ends.
   const inWindow = today() >= shift(week.weekStart, -14) && today() <= shift(week.weekEnd, 14);
   const afterEnd = pulledAt && easternDay(new Date(pulledAt)) > week.weekEnd;
-  const stale = !pulledAt || (today() > week.weekEnd ? !afterEnd : Date.now() - Date.parse(pulledAt) > STALE_MS);
+  // While the week runs, the running total should reach yesterday; a read from before that is stale.
+  const running = today() > week.weekStart && today() <= week.weekEnd;
+  const behind = running && pulledAt && Date.now() - Date.parse(pulledAt) > RETRY_MS
+    && !Object.entries(hs).some(([k, v]) => k.endsWith('|' + week.weekStart) && v.wtdThrough === shift(today(), -1));
+  const stale = !pulledAt || behind || (today() > week.weekEnd ? !afterEnd : Date.now() - Date.parse(pulledAt) > STALE_MS);
   // A pull that just failed is not tried again behind the page for a while: it is the
   // same login the morning brief uses, and a tab left open would hammer it.
   const last = attempts.get(week.weekStart);
@@ -90,7 +94,7 @@ async function fillChecker(week, stores) {
 async function build(user, week) {
   const a = await frsDb.getAssignments();
   const ids = [...access.storesFor(user, a)].filter(id => inPilot(a[id])).sort();
-  const [plan, settings, saved, contacts, sends, hist] = await Promise.all([
+  const [plan, settings, saved, contacts, sends, recent] = await Promise.all([
     db.getPlan(week.year, week.period),
     db.getSettings(week.year, week.period),
     db.getWeekRows(week.weekStart),
@@ -98,8 +102,10 @@ async function build(user, week) {
     db.getLastSends(week.weekStart),
     // Four weeks ending two back: the week before this one is still running while
     // coaches plan, so using it would move the suggestion after targets go out.
-    db.getSalesHistory(ids, shift(week.weekStart, -35), shift(week.weekStart, -14)),
+    // DaaS % is taken from the newest FRS week there is, so this reaches further back and up to last week.
+    db.getSalesHistory(ids, shift(week.weekStart, -91), shift(week.weekStart, -7)),
   ]);
+  const hist = recent.filter(h => h.weekStart >= shift(week.weekStart, -35) && h.weekStart <= shift(week.weekStart, -14));
 
   // History in another period is scaled by plan weekly sales, new over old.
   const newest = hist.length ? weekFromDate(hist[hist.length - 1].weekStart) : null;
@@ -133,6 +139,9 @@ async function build(user, week) {
     const from = oldPlan && oldPlan[id];
     const ratio = p && from && p.planWpra > 0 && from.planWpra > 0 ? p.planWpra / from.planWpra : 1;
     const s = math.suggest(weeks, ratio);
+    // DaaS %: the newest FRS week that has one, not an average. Last week's is the best guide to this week's.
+    const lastDaas = recent.filter(h => h.storeId === id && h.of1Pct != null).pop() || null;
+    if (lastDaas) s.daasPct = math.suggest([{ ...lastDaas, netSales: lastDaas.netSales > 0 ? lastDaas.netSales : 1 }]).daasPct;
     // No history at all: the plan's own weekly sales is the best guess. DaaS has
     // no such fallback, and a target worked out at 0% would be wrong, so it waits.
     // What the store itself forecast and scheduled in HotSchedules comes first; the
@@ -186,10 +195,13 @@ async function build(user, week) {
       // While the week runs: sales and labor through yesterday, a true running total.
       soFar,
       hsSeen: !!h, hsForecast, hsScheduled: hsSched, scheduledFrom: scheduled == null ? null : (fz || row.schedDollars == null) && hsSched != null && scheduled === hsSched ? 'hotschedules' : 'typed',
-      daasPct, daasSuggested: s.daasPct, daasEdited: row.daasPct != null,
+      daasPct, daasSuggested: s.daasPct, daasFrom: lastDaas ? (weekFromDate(lastDaas.weekStart) || {}).label || lastDaas.weekStart : null, daasEdited: row.daasPct != null,
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
       scheduled, target: t, why,
+      // Day by day for the week on screen, from the daily summary: sales, and labor as dollars and percent.
+      days: (dailyBy.get(`${id}|${week.weekStart}`) || []).filter(d => d.sales > 0 && d.pct > 0).sort((x, y) => (x.day < y.day ? -1 : 1))
+        .map(d => { const pct = d.pct <= 1 ? d.pct * 100 : d.pct; return { day: d.day, sales: d.sales, pct, labor: d.sales * pct / 100 }; }),
       post: tally.length ? tally[tally.length - 1] : null, tally,
       accuracy: both.length ? { weeks: both.length, forecast: fc, sales: sold, pct: (fc / sold - 1) * 100 } : null,
       pace: !running ? null : soFar && t && forecast > 0

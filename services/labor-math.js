@@ -17,7 +17,9 @@ function target(plan, settings, sales, daasPct) {
   const hours = sales < settings.threshold ? settings.base : settings.base + (sales - settings.threshold) / settings.step;
   const shift = (hours + plan.shiftHoursAdj - settings.subtract) * plan.shiftRate;
   const ham = plan.hamDollars, offset = plan.offsetDollars;
-  return { team, daas, crew: team - daas, shift, ham, offset, total: team + shift + ham + offset - daas };
+  return { team, daas, crew: team - daas, shift, ham, offset, total: team + shift + ham + offset - daas,
+    // For the breakdown: the same working the workbook shows.
+    crewPct: plan.crewPct * 100, shiftHours: hours + plan.shiftHoursAdj - settings.subtract, shiftRate: plan.shiftRate };
 }
 
 // The workbook's lower section: the target at each sales step around the forecast.

@@ -82,7 +82,7 @@ test('a coach sees only their own stores, with the target the maths gives', asyn
   expect(s.status).toBe('needs_schedule');
   expect(r.body.editable).toBe(true);
   expect(r.body.notDone).toBeUndefined();
-  expect(db.getSalesHistory).toHaveBeenCalledWith(['010001'], '2026-12-01', '2026-12-22');
+  expect(db.getSalesHistory).toHaveBeenCalledWith(['010001'], '2026-10-06', '2026-12-29');
 });
 
 test('with no week named it opens the week that starts next', async () => {
@@ -516,6 +516,13 @@ describe('HotSchedules', () => {
     expect(s.pace).toMatchObject({ days: 3, sales: 5000, labor: 1100 });
     expect(s.pace.diff).toBeCloseTo(share * 5000 - 1100, 6);
     expect(s.pace.laborPct).toBeCloseTo(22, 6);
+    db.getDailyLabor.mockResolvedValue([
+      { storeId: '010001', day: '2027-01-06', sales: 2000, pct: 0.2 }, { storeId: '010001', day: '2027-01-05', sales: 1000, pct: 25 },
+      { storeId: '010001', day: '2027-01-07', sales: 0, pct: 0 },
+    ]);
+    expect((await get()).body.stores[0].days).toEqual([
+      { day: '2027-01-05', sales: 1000, pct: 25, labor: 250 }, { day: '2027-01-06', sales: 2000, pct: 20, labor: 400 },
+    ]);
   });
 
   test('the day after the week ends, HotSchedules sales stand in until FRS loads, and FRS wins when it does', async () => {
@@ -525,6 +532,18 @@ describe('HotSchedules', () => {
     expect((await get()).body.stores[0].post).toMatchObject({ sales: 12500, labor: 2300, salesSource: 'hotschedules' });
     db.getSalesHistory.mockResolvedValue([{ storeId: '010001', weekStart: WEEK, netSales: 12000, of1Pct: 2, crewPct: 20 }]);
     expect((await get()).body.stores[0].post).toMatchObject({ sales: 12000, salesSource: 'frs' });
+  });
+
+  test('DaaS % is last week\'s, not an average, and last week stays out of the sales forecast', async () => {
+    db.getSalesHistory.mockResolvedValue([
+      { storeId: '010001', weekStart: '2026-12-15', netSales: 10000, of1Pct: 2, crewPct: 20 },
+      { storeId: '010001', weekStart: '2026-12-22', netSales: 12000, of1Pct: 3, crewPct: 20 },
+      { storeId: '010001', weekStart: '2026-12-29', netSales: 30000, of1Pct: 5, crewPct: 20 },
+    ]);
+    db.getHs.mockResolvedValue({});
+    const s = (await get()).body.stores[0];
+    expect(s).toMatchObject({ daasPct: 5, daasSuggested: 5, daasFrom: 'P1W1', forecast: 11000, weeksUsed: 2 });
+    expect(s.target.shiftRate).toBeGreaterThan(0);
   });
 
   test('approving holds the numbers as ticked; un-approving lets them follow again', async () => {

@@ -10,26 +10,26 @@
   @media (max-width: 700px) { .page-body { padding: 16px; } }
   .lb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 14px; }
   .week-nav { display: flex; align-items: center; gap: 8px; }
-  .week-label { font-size: 16px; font-weight: 800; }
-  .week-range { font-size: 12px; color: var(--text-secondary); }
+  .week-label { font-size: 19px; font-weight: 800; }
+  .week-range { font-size: 14px; color: var(--text-secondary); }
   .spacer { flex: 1; }
-  #err, .note { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 13px; color: var(--text-secondary); }
+  #err, .note { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 15px; color: var(--text-secondary); }
   #err { border-color: var(--danger); color: var(--danger); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-  .tile .k { font-size: 12px; color: var(--text-secondary); }
-  .tile .v { font-size: 22px; font-weight: 800; margin: 2px 0; }
-  .tile .s { font-size: 12px; color: var(--text-secondary); }
+  .tile .k { font-size: 14px; color: var(--text-secondary); }
+  .tile .v { font-size: 26px; font-weight: 800; margin: 2px 0; }
+  .tile .s { font-size: 14px; color: var(--text-secondary); }
   .wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
-  table.lb { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.lb { width: 100%; border-collapse: collapse; font-size: 15px; }
   .lb th, .lb td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
-  .lb th { font-weight: 600; font-size: 12px; color: var(--text-secondary); }
+  .lb th { font-weight: 600; font-size: 14px; color: var(--text-secondary); }
   .lb th:first-child, .lb td:first-child { text-align: left; }
   .lb tr.store { cursor: pointer; }
   .lb tr.store:hover, .lb tr.store.open { background: var(--surface-2); }
   .lb tr.coach td { background: var(--surface-2); font-weight: 700; color: var(--text-secondary); }
-  .lb .sub { display: block; font-size: 11px; color: var(--text-secondary); }
-  .lb .big { font-weight: 800; }
+  .lb .sub { display: block; font-size: 13px; color: var(--text-secondary); }
+  .lb .big { font-weight: 800; font-size: 17px; }
   .lb .big.top { display: block; margin-bottom: 4px; }
   .lb input[type=text] { width: 92px; height: 30px; padding: 0 8px; text-align: right; font: inherit; color: var(--text-primary);
     background: var(--surface-3); border: 1px solid var(--border-light); border-radius: 6px; }
@@ -39,16 +39,18 @@
   .lb input.edited { border-color: var(--warning); }
   .lb input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--success); }
   .reset { background: none; border: 0; color: var(--warning); cursor: pointer; font-size: 13px; padding: 0 4px; }
-  .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill { display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 14px; font-weight: 600; }
   .pill.ok { background: rgba(16,185,129,0.12); color: var(--success); }
   .pill.bad { background: rgba(239,68,68,0.12); color: var(--danger); }
   .pill.wait { background: var(--surface-3); color: var(--text-secondary); }
   .panel { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
-  .panel h2 { font-size: 16px; margin: 0; }
+  tr.detail > td { padding: 0 8px 12px; text-align: left; }
+  tr.detail .panel { margin-top: 0; }
+  .panel h2 { font-size: 19px; margin: 0; }
   .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; }
-  .cols h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0 0 6px; }
-  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 3px 0; color: var(--text-secondary); }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 28px; }
+  .cols h3 { font-size: 14px; font-weight: 600; color: var(--text-secondary); margin: 0 0 6px; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 4px 0; color: var(--text-secondary); }
   .kv span:last-child { color: var(--text-primary); }
   .kv.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 7px; font-weight: 800; color: var(--text-primary); }
   [hidden] { display: none !important; } /* .btn sets display, which would otherwise win */
@@ -57,14 +59,14 @@
   .msg .who { display: flex; gap: 8px; align-items: center; font-weight: 700; }
   .msg .body, .msg .to { color: var(--text-secondary); margin: 4px 0 0 26px; }
   .msg.held .who { font-weight: 400; color: var(--text-secondary); }
-  .contact { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
+  .contact { display: flex; align-items: center; gap: 8px; font-size: 15px; padding: 3px 0; }
   .contact .x { background: none; border: 0; color: var(--text-secondary); cursor: pointer; font-size: 14px; }
   .addc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .addc select, .addc input { height: 30px; padding: 0 8px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--surface-3); border: 1px solid var(--border-light); border-radius: 6px; }
   .addc input { flex: 1; min-width: 120px; }
-  .notdone table { font-size: 13px; border-collapse: collapse; }
+  .notdone table { font-size: 15px; border-collapse: collapse; }
   .notdone td, .notdone th { padding: 4px 16px 4px 0; text-align: left; font-weight: 400; }
-  .notdone th { color: var(--text-secondary); font-size: 12px; }
+  .notdone th { color: var(--text-secondary); font-size: 14px; }
   dialog { background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-light); border-radius: 12px; padding: 20px; max-width: 520px; width: calc(100% - 32px); }
   dialog::backdrop { background: rgba(0,0,0,0.6); }
   dialog label { display: block; font-size: 12px; color: var(--text-secondary); margin: 10px 0 4px; }
@@ -76,8 +78,8 @@
     .lb thead { display: none; }
     .lb tr { display: block; padding: 8px 4px; border-bottom: 1px solid var(--border); }
     .lb td { display: flex; justify-content: space-between; align-items: center; border: 0; padding: 4px 10px; white-space: normal; }
-    .lb td[data-l]::before { content: attr(data-l); color: var(--text-secondary); font-size: 12px; }
-    .lb td:first-child { font-weight: 700; font-size: 14px; }
+    .lb td[data-l]::before { content: attr(data-l); color: var(--text-secondary); font-size: 14px; }
+    .lb td:first-child { font-weight: 700; font-size: 16px; }
   }
 </style>
 </head>
@@ -291,8 +293,8 @@
     const actual = data.running && !done && !s.soFar ? cell('Actual', '', 'fills in as the week runs') : done || !s.soFar
       ? el('td', { 'data-l': 'Actual' }, el('span', null, el('span', { class: 'big' }, pct(p.labor, p.sales) || '—'), actualField(s)))
       : cell('Actual', pct(s.soFar.labor, s.soFar.sales), money(s.soFar.labor), `through ${dayName(s.soFar.through)}`);
-    return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
-      el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, s.storeId)),
+    return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), 'data-id': s.storeId, title: 'Click for the labor breakdown', onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
+      el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, `${s.storeId} · ${open === s.storeId ? 'hide' : 'see'} breakdown`)),
       cell('Sales', money(done ? p.sales : s.forecast), done ? `forecast ${money(s.forecast)}` : 'forecast', !done && s.soFar ? `${money(s.soFar.sales)} so far` : null,
         done && p.salesSource === 'hotschedules' ? 'from HotSchedules, FRS not in yet' : null),
       target,
@@ -347,8 +349,8 @@
 
   function row(s) {
     const t = s.target;
-    return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
-      el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, s.storeId)),
+    return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), 'data-id': s.storeId, title: 'Click for the labor breakdown', onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
+      el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, `${s.storeId} · ${open === s.storeId ? 'hide' : 'see'} breakdown`)),
       el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
       el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? pct(t.total, s.forecast) : '—'), el('span', { class: 'sub' }, t ? money(t.total) : ''))),
@@ -438,16 +440,31 @@
     renderPanel();
   }
 
+  // The breakdown opens right under the store that was clicked, not at the foot of the page.
   function renderPanel() {
     const s = open && data.stores.find(x => x.storeId === open);
-    if (!s) { $('panel').replaceChildren(); return; }
+    const at = s && document.querySelector(`tr.store[data-id="${s.storeId}"]`);
+    $('panel').replaceChildren();
+    if (!at) return;
     const kv = (k, v, total) => el('div', { class: 'kv' + (total ? ' total' : '') }, el('span', null, k), el('span', null, v));
-    const t = s.target;
+    const t = s.target, p = data.started ? s.post : null;
+    // Dollars and the share of forecast sales, side by side, the way the workbook reads.
+    const line = (k, v, total) => kv(k, `${v < 0 ? '−' : ''}${money(Math.abs(v))} · ${pct(Math.abs(v), s.forecast)}`, total);
     const build = t ? [
-      kv('Crew labor', money(t.crew)), kv('Shift labor', money(t.shift)), kv('HAM labor', money(t.ham)),
-      t.offset ? kv('Offset', money(t.offset)) : null,
-      kv('HotSchedules target', `${money(t.total)}  ${pct(t.total, s.forecast)}`, true),
-      kv('DaaS (not in the target)', money(t.daas)),
+      kv('Forecast sales', money(s.forecast)),
+      line(`Team labor, plan ${t.crewPct.toFixed(1)}%`, t.team),
+      line(`Less DaaS ${s.daasPct.toFixed(1)}%`, -t.daas),
+      line(`Shift labor, ${t.shiftHours.toFixed(1)} hrs at $${t.shiftRate.toFixed(2)}`, t.shift),
+      line('HAM labor', t.ham),
+      t.offset ? line('Offset', t.offset) : null,
+      line('HotSchedules target', t.total, true),
+      s.scheduled != null ? line('Scheduled', s.scheduled) : kv('Scheduled', 'no schedule yet'),
+      s.scheduled != null ? kv('Scheduled vs target', overUnder(t.total - s.scheduled)) : null,
+      s.soFar ? kv(`Actual through ${dayName(s.soFar.through)}`, `${money(s.soFar.labor)} · ${pct(s.soFar.labor, s.soFar.sales)} of ${money(s.soFar.sales)}`) : null,
+      p && p.sales != null ? kv('Actual sales', money(p.sales)) : null,
+      p && p.target != null ? kv('Target at actual sales', `${money(p.target)} · ${pct(p.target, p.sales)}`) : null,
+      p && p.labor != null && p.sales != null ? kv('Actual labor', `${money(p.labor)} · ${pct(p.labor, p.sales)}`) : null,
+      p && p.diff != null ? kv('Result', overUnder(p.diff), true) : null,
     ] : [el('p', { class: 'kv' }, WHY[s.why] || 'No target')];
     const why = [
       ...s.history.map(h => kv(h.label.replace(/W(\d+)$/, ' W$1'), money(h.netSales))),
@@ -455,15 +472,20 @@
       s.hsForecast != null ? kv('HotSchedules forecast', money(s.hsForecast), true) : null,
       s.planWeeklySales != null ? kv('Plan weekly sales', money(s.planWeeklySales)) : null,
       s.forecastEdited ? kv('You entered', money(s.forecast)) : null,
-      s.daasSuggested != null ? kv('DaaS % (OF1) average', s.daasSuggested.toFixed(1) + '%') : null,
+      s.daasSuggested != null ? kv(`DaaS % (OF1)${s.daasFrom ? ', from ' + s.daasFrom.replace(/W(\d+)$/, ' W$1') : ''}`, s.daasSuggested.toFixed(1) + '%') : null,
     ];
-    $('panel').replaceChildren(el('div', { class: 'panel' },
+    at.after(el('tr', { class: 'detail' }, el('td', { colSpan: 9 }, el('div', { class: 'panel' },
       el('div', { class: 'panel-head' }, el('h2', null, s.storeName || s.storeId), el('span', { class: 'spacer' }),
         el('button', { class: 'btn btn-ghost', onclick: () => { open = null; render(); } }, 'Close')),
       el('div', { class: 'cols' },
-        el('div', null, el('h3', null, 'How the target is built'), build),
+        el('div', null, el('h3', null, 'Labor breakdown'), build),
         el('div', null, el('h3', null, 'If sales come in at'),
           s.ladder.length ? s.ladder.map(r => kv(money(r.sales), money(r.target), r.sales === s.forecast)) : el('p', { class: 'kv' }, '—')),
+        s.days.length ? el('div', null, el('h3', null, 'Day by day'),
+          s.days.map(d => kv(`${dayName(d.day)} · ${money(d.sales)} sales`, `${money(d.labor)} · ${d.pct.toFixed(1)}%`)),
+          kv(`${s.days.length} ${s.days.length === 1 ? 'day' : 'days'} so far`, (sum => `${money(sum('labor'))} · ${pct(sum('labor'), sum('sales'))}`)(k => s.days.reduce((n, d) => n + d[k], 0)), true),
+          t ? kv('Target for the week', pct(t.total, s.forecast)) : null)
+          : data.started ? el('div', null, el('h3', null, 'Day by day'), el('p', { class: 'kv' }, 'No daily labor has loaded for this week yet.')) : null,
         el('div', null, el('h3', null, 'Why this forecast'), why),
         s.tally.length ? el('div', null, el('h3', null, `P${data.week.period} so far`),
           s.tally.map(w => kv(w.label, w.diff == null ? (w.sales == null ? 'waiting for FRS' : 'needs actual labor') : overUnder(w.diff))),
@@ -474,7 +496,7 @@
             : kv('In hand', `${money(s.ptd.diff)} with ${data.weeksLeft} ${data.weeksLeft === 1 ? 'week' : 'weeks'} left`)) : null,
           s.pace ? kv(`This week, ${s.pace.days} ${s.pace.days === 1 ? 'day' : 'days'} in`, `labor ${s.pace.laborPct.toFixed(1)}% · target ${s.pace.targetPct.toFixed(1)}%`) : null,
           s.accuracy ? kv(`Forecast vs actual sales, ${s.accuracy.weeks} ${s.accuracy.weeks === 1 ? 'week' : 'weeks'}`, offBy(s.accuracy.pct)) : null) : null,
-        el('div', null, el('h3', null, 'Who gets the target'), contactsBox(s)))));
+        el('div', null, el('h3', null, 'Who gets the target'), contactsBox(s)))))));
   }
 
   function contactsBox(s) {
