@@ -252,7 +252,7 @@ describe('sending targets', () => {
     const s = (await preview()).body.stores[0];
     const t = x => '$' + Math.round(math.target(plan, settings, x, 2).total).toLocaleString('en-US');
     expect(s.held).toBeNull();
-    expect(s.body).toBe(`Store One P1 W2 (Jan 5-Jan 11): your HotSchedules labor target is ${t(10000)} (${(math.target(plan, settings, 10000, 2).total / 100).toFixed(1)}%) on forecast sales of $10,000. At $11,000 it is ${t(11000)}; at $9,000, ${t(9000)}. Text me once your schedule is finalized so I can review it. - Coach`);
+    expect(s.body).toBe(`Store One P1 W2 (Jan 5-Jan 11): forecast sales $10,000. Your HotSchedules labor target is ${t(10000)} (${(math.target(plan, settings, 10000, 2).total / 100).toFixed(1)}%). If you think the forecast needs to be adjusted, let me know. Text me once your schedule is finalized so I can review it. - Coach`);
     expect(s.to.map(c => c.address)).toEqual(['+15552010101', 'store@example.com']);
     expect(sender.sendSms).not.toHaveBeenCalled();
   });
