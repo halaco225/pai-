@@ -216,6 +216,12 @@ app.listen(PORT, async () => {
     console.log(`   Labor DB: init failed (${err.message})`);
   }
   try {
+    await require('./services/aop-db').initAopDB();
+    console.log(`   AOP DB: initialized ✓`);
+  } catch (err) {
+    console.log(`   AOP DB: init failed (${err.message})`);
+  }
+  try {
     await require('./services/db').initCredentialsDB();
     await require('./services/audit-templates').initAuditTemplates();
     await require('./services/audit-walks').initAuditWalks();
