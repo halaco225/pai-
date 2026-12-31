@@ -90,10 +90,24 @@ async function fillChecker(week, stores) {
   if (out.length) await frsDb.upsertValues(week.weekStart, out);
 }
 
+// FRS percents arrive as 22.5 or 0.225 depending on the export; crew % at or below 1 means shares.
+function roleOf(r) {
+  if (!r) return null;
+  const frac = r.crewPct != null ? r.crewPct <= 1 : (r.totalLaborPct != null && r.totalLaborPct <= 1);
+  const pc = v => (v == null ? null : frac ? v * 100 : v);
+  return {
+    weekStart: r.weekStart, label: (weekFromDate(r.weekStart) || {}).label || r.weekStart,
+    crewPct: pc(r.crewPct), daasPct: pc(r.daasPct), totalCrewPct: pc(r.totalCrewPct), planCrewPct: pc(r.planCrewPct),
+    totalLaborPct: pc(r.totalLaborPct), totalLaborPlanPct: pc(r.totalLaborPlanPct),
+    shiftAmHours: r.shiftAmHours ?? null, rgmHours: r.rgmHours ?? null, mgmtHours: r.mgmtHours ?? null, mgmtHoursPlan: r.mgmtHoursPlan ?? null,
+  };
+}
+
 // Everything the page shows for one week, for the stores this user may see.
 async function build(user, week) {
   const a = await frsDb.getAssignments();
   const ids = [...access.storesFor(user, a)].filter(id => inPilot(a[id])).sort();
+  const started0 = !editable(week);
   const [plan, settings, saved, contacts, sends, recent] = await Promise.all([
     db.getPlan(week.year, week.period),
     db.getSettings(week.year, week.period),
@@ -105,6 +119,8 @@ async function build(user, week) {
     // DaaS % is taken from the newest FRS week there is, so this reaches further back and up to last week.
     db.getSalesHistory(ids, shift(week.weekStart, -91), shift(week.weekStart, -7)),
   ]);
+  // A week that has started shows its own FRS week once that loads; until then, the newest one before it.
+  const roleBy = (await db.getRoleActuals(ids, shift(week.weekStart, -91), started0 ? week.weekStart : shift(week.weekStart, -7))) || {};
   const hist = recent.filter(h => h.weekStart >= shift(week.weekStart, -35) && h.weekStart <= shift(week.weekStart, -14));
 
   // History in another period is scaled by plan weekly sales, new over old.
@@ -208,6 +224,7 @@ async function build(user, week) {
       weeksUsed: s.weeksUsed, planWeeklySales: p ? p.planWpra : null,
       history: weeks.map(h => ({ weekStart: h.weekStart, label: (weekFromDate(h.weekStart) || {}).label || h.weekStart, netSales: h.netSales })),
       scheduled, target: t, why,
+      roles: roleOf(roleBy[id]),
       // Day by day for the week on screen, from the daily summary: sales, and labor as dollars and percent.
       days: (dailyBy.get(`${id}|${week.weekStart}`) || []).filter(d => d.sales > 0 && d.pct > 0).sort((x, y) => (x.day < y.day ? -1 : 1))
         .map(d => { const pct = d.pct <= 1 ? d.pct * 100 : d.pct; return { day: d.day, sales: d.sales, pct, labor: d.sales * pct / 100 }; }),

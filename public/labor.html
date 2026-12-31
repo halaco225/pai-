@@ -483,6 +483,7 @@
         el('div', null, el('h3', null, 'Labor breakdown'), build),
         el('div', null, el('h3', null, 'If sales come in at'),
           s.ladder.length ? s.ladder.map(r => kv(money(r.sales), money(r.target), r.sales === s.forecast)) : el('p', { class: 'kv' }, '—')),
+        el('div', null, el('h3', null, 'By role'), roleBox(s)),
         s.days.length ? el('div', null, el('h3', null, 'Day by day'),
           s.days.map(d => kv(`${dayName(d.day)} · ${money(d.sales)} sales`, `${money(d.labor)} · ${d.pct.toFixed(1)}%`)),
           kv(`${s.days.length} ${s.days.length === 1 ? 'day' : 'days'} so far`, (sum => `${money(sum('labor'))} · ${pct(sum('labor'), sum('sales'))}`)(k => s.days.reduce((n, d) => n + d[k], 0)), true),
@@ -499,6 +500,27 @@
           s.pace ? kv(`This week, ${s.pace.days} ${s.pace.days === 1 ? 'day' : 'days'} in`, `labor ${s.pace.laborPct.toFixed(1)}% · target ${s.pace.targetPct.toFixed(1)}%`) : null,
           s.accuracy ? kv(`Forecast vs actual sales, ${s.accuracy.weeks} ${s.accuracy.weeks === 1 ? 'week' : 'weeks'}`, offBy(s.accuracy.pct)) : null) : null,
         el('div', null, el('h3', null, 'Who gets the target'), contactsBox(s)))))));
+  }
+
+  // Planned share of sales for each role this week, beside what FRS says it actually was.
+  function roleBox(s) {
+    const t = s.target, r = s.roles, f = s.forecast;
+    const kv = (k, v, total) => el('div', { class: 'kv' + (total ? ' total' : '') }, el('span', null, k), el('span', null, v));
+    const p1 = v => (v == null ? '—' : v.toFixed(1) + '%'), hrs = v => (v == null ? '—' : v.toFixed(1) + ' hrs');
+    const both = (plan, actual) => `${plan} plan${r ? ` · ${actual} actual` : ''}`;
+    const share = v => (t && f > 0 ? p1(v / f * 100) : '—');
+    return [
+      el('p', { class: 'kv' }, r ? `Actual is FRS for ${r.label.replace(/W(\d+)$/, ' W$1')}. Total labor includes the RGM.` : 'No FRS week has loaded for this store yet, so only the plan shows.'),
+      kv('Crew', both(share(t && t.crew), p1(r && r.crewPct))),
+      kv('DaaS', both(p1(t ? s.daasPct : null), p1(r && r.daasPct))),
+      kv('Crew + DaaS', both(share(t && t.team), p1(r && r.totalCrewPct))),
+      kv('Shift managers', `${share(t && t.shift)} plan${t ? ` · ${hrs(t.shiftHours)}` : ''}`),
+      kv('Assistant manager (HAM)', `${share(t && t.ham)} plan`),
+      r ? kv('Shift + AM hours worked', hrs(r.shiftAmHours)) : null,
+      r ? kv('RGM hours worked', hrs(r.rgmHours)) : null,
+      r && r.mgmtHours != null ? kv('All management hours', `${hrs(r.mgmtHours)}${r.mgmtHoursPlan != null ? ` · plan ${hrs(r.mgmtHoursPlan)}` : ''}`) : null,
+      r && r.totalLaborPct != null ? kv('Total labor', `${p1(r.totalLaborPlanPct)} plan · ${p1(r.totalLaborPct)} actual`, true) : null,
+    ];
   }
 
   function contactsBox(s) {

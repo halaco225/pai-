@@ -81,6 +81,7 @@ fake('../services/labor-db', {
     const r = ((weeks[w] = weeks[w] || {})[id] = weeks[w][id] || {});
     r.approvedBy = by; r.approvedAt = by ? new Date().toISOString() : null;
   },
+  getRoleActuals: async ids => Object.fromEntries(ids.map((id, i) => [id, { weekStart: '2026-12-22', crewPct: 13.2 + i, daasPct: 1.4, totalCrewPct: 14.6 + i, planCrewPct: 14, shiftAmHours: 96.5, rgmHours: 47.5, mgmtHours: 144, mgmtHoursPlan: 140, totalLaborPct: 24.8 + i, totalLaborPlanPct: 24.1 }])),
   getSalesHistory: async (ids, from, to) => {
     const out = [];
     for (const [id, , , sales, daas] of stores) {

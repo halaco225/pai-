@@ -251,6 +251,27 @@ async function setApproved(weekStart, storeId, by) {
 }
 
 // FRS weeks from..to (inclusive, week starts) for these stores, one row per store-week.
+// What FRS says labor actually was, role by role, for each store's newest week in the range.
+const ROLE_KEYS = { crew_pct: 'crewPct', of1_labor_pct: 'daasPct', total_crew_pct: 'totalCrewPct', plan_crew_pct: 'planCrewPct',
+  shift_am_hours: 'shiftAmHours', rgm_hours: 'rgmHours', total_mgmt_hours: 'mgmtHours', mgt_hours_plan: 'mgmtHoursPlan',
+  total_labor_pct: 'totalLaborPct', total_labor_plan_pct: 'totalLaborPlanPct' };
+async function getRoleActuals(storeIds, fromWeek, toWeek) {
+  const p = getPool();
+  if (!p || !storeIds.length) return {};
+  const { rows } = await p.query(
+    `SELECT store_id, ${D('week_start')} AS week_start, metric_key, num FROM frs_values
+     WHERE row_type = 'store' AND store_id = ANY($1::text[]) AND week_start BETWEEN $2 AND $3
+       AND metric_key = ANY($4::text[]) AND num IS NOT NULL
+     ORDER BY week_start`, [storeIds, fromWeek, toWeek, Object.keys(ROLE_KEYS)]);
+  const out = {};
+  for (const r of rows) {
+    // Rows come oldest first, so a newer week replaces an older one.
+    if (!out[r.store_id] || out[r.store_id].weekStart !== r.week_start) out[r.store_id] = { weekStart: r.week_start };
+    out[r.store_id][ROLE_KEYS[r.metric_key]] = num(r.num);
+  }
+  return out;
+}
+
 async function getSalesHistory(storeIds, fromWeek, toWeek) {
   const p = getPool();
   if (!p || !storeIds.length) return [];
@@ -340,5 +361,5 @@ module.exports = {
   getContacts, getContact, addContact, removeContact, markOptedOut, logSend, getLastSends, reachedBefore,
   initLaborDB, savePlan, getPlan, getPlanPeriods, saveSettings, getSettings, latestSettings,
   freeze, thaw, saveActual, getPeriodRows, getDailyLabor, saveHs, getHs,
-  getWeekRows, saveWeekRow, setApproved, getSalesHistory,
+  getWeekRows, saveWeekRow, setApproved, getSalesHistory, getRoleActuals,
 };

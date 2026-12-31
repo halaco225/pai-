@@ -566,6 +566,16 @@ describe('HotSchedules', () => {
     expect((await get()).body.stores[0]).toMatchObject({ daasPct: 2, why: null });
   });
 
+  test('labor by role comes from the newest FRS week, as percents whichever way FRS stored them', async () => {
+    db.getRoleActuals.mockResolvedValue({ '010001': { weekStart: '2026-12-22', crewPct: 0.14, daasPct: 0.02, totalCrewPct: 0.16, totalLaborPct: 0.25, rgmHours: 48, shiftAmHours: 90 } });
+    const r = (await get()).body.stores[0].roles;
+    expect(r).toMatchObject({ label: 'P13W4', rgmHours: 48, shiftAmHours: 90, planCrewPct: null });
+    expect(r.crewPct).toBeCloseTo(14); expect(r.daasPct).toBeCloseTo(2); expect(r.totalLaborPct).toBeCloseTo(25);
+    expect(db.getRoleActuals).toHaveBeenCalledWith(['010001'], '2026-10-06', '2026-12-29');
+    db.getRoleActuals.mockResolvedValue({});
+    expect((await get()).body.stores[0].roles).toBeNull();
+  });
+
   test('approving holds the numbers as ticked; un-approving lets them follow again', async () => {
     db.getHs.mockResolvedValue(pulled());
     const ok = v => request(app).post(`/api/labor/week/${WEEK}/store/010001/approve`).send({ approved: v });
