@@ -94,7 +94,7 @@ test('goals come back keyed by metric and period, and pace uses the period goal'
   const r = run({ goals: [{ storeId: S, period: 1, metric: 'win', goal: 60, focus: true, tactics: 't' }],
     winPeriods: [{ storeId: S, periodEnd: '2027-01-25', value: 62, weight: 1 }] });
   expect(r.goals.win[1]).toEqual({ goal: 60, focus: true, tactics: 't' });
-  expect(r.ptd.pace.win.status).toBe('on');
+  expect(r.ptd.pace.win.status).toBe('ahead');
 });
 
 test('a period outside the calendar or the config is BAD_PERIOD', () => {
