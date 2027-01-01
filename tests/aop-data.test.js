@@ -140,6 +140,8 @@ test('history is one GPA per period of the quarter so far', () => {
   expect(r.history.map(h => h.period)).toEqual([1, 2]);
   expect(r.history[0].gpa).toBeLessThan(r.history[1].gpa);
   expect(r.history[1].gpa).toBe(r.ptd.gpa);
+  expect(r.history.map(h => h.values.win)).toEqual([50, 70]);
+  expect(r.history[0].grades.win).toBeLessThan(r.history[1].grades.win);
 });
 
 describe('load', () => {

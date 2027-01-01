@@ -158,7 +158,7 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
     }
 
     return [sid, {
-      history: ps.map((x, i) => ({ period: qPeriods[i], gpa: grades(x.values).gpa })),
+      history: ps.map((x, i) => { const h = grades(x.values); return { period: qPeriods[i], gpa: h.gpa, values: x.values, grades: h.grades }; }),
       weeks: qWeeks.filter(w => w.period === period).map(w => ({ ...w, values: wk[w.weekStart], ...grades(wk[w.weekStart]) })),
       // The scorecard GPA is the period's; the quarter only decides the bonus.
       ptd: { values: ptdValues, ...p, ...why(p, ptdValues), prev, pace: paceOf, next: nextStep(ptdValues, config) },
