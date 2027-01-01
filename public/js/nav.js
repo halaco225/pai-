@@ -14,6 +14,7 @@
     ['/audits', 'Auditor', '<path d="M9 2h6a2 2 0 0 1 2 2v1h2a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a2 2 0 0 1 2-2z"/><path d="M9 13l2 2 4-4"/>'],
     ['/frs', 'FRS Review', '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>'],
     ['/labor', 'Labor', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
+    ['/aop', 'AOP Tracker', '<path d="M12 2l3 7h7l-5.5 4.5 2 7.5L12 16.5 5.5 21l2-7.5L2 9h7z"/>'],
     // P&L Analyzer and Weekly Recap are both reached through Recap Builder.
     ['/recap-builder', 'Recap Builder', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>', ['/pl-analyzer', '/weekly-recap']]
   ];
