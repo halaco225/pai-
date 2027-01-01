@@ -34,6 +34,9 @@
   .aop th[scope=row], .aop th.l, .aop td.l { text-align: left; }
   .aop th[scope=row] { font-weight: 700; }
   .aop td.take { text-align: left; min-width: 220px; max-width: 320px; white-space: normal; color: var(--text-secondary); }
+  .aop tr.coach td { background: var(--surface-2); padding: 0; text-align: left; }
+  .coachbtn { display: block; width: 100%; padding: 12px 14px; background: none; border: 0; color: var(--text-primary, inherit); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+  .coachbtn:hover { color: var(--accent, inherit); }
   .aop .sub { display: block; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
   .sortbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
   th[aria-sort=ascending] .sortbtn::after { content: ' \25B2'; }
@@ -72,6 +75,7 @@
       --text-primary: #000; --text-secondary: #333; --accent: #000; --success: #000; --warning: #000; --danger: #000; }
     body, .main-content { background: #fff !important; color: #000; }
     .sidebar, .no-print, button, select, .page-header p { display: none !important; }
+    .coachbtn { display: block !important; }
     .app-shell { display: block; }
     .main-content { margin: 0 !important; padding: 0 !important; }
     .page-body, .page-header { padding: 0 !important; }
@@ -176,7 +180,7 @@
     if (!m) return '';
     const grade = (qtd.grades && qtd.grades[nx.key] || 0) + 1;
     const gap = fmtGap(nx.gap, m);
-    const tail = !(nx.bonus > (qtd.bonus || 0)) ? '' : ' and the bonus to ' + money(nx.bonus);
+    const tail = qtd.bonus == null || !(nx.bonus > qtd.bonus) ? '' : ' and the bonus to ' + money(nx.bonus);
     return `${m.label} is ${fmt(qtd.values[nx.key], m)}. ${gap} ${m.dir === 'low' ? 'less' : 'more'} gets a ${grade}, GPA goes to ${gpa2(nx.gpa)}${tail}.`;
   }
 
@@ -217,18 +221,19 @@
     const root = el('div');
     root.append(el('div', { class: 'bar' },
       periodPicker(sum.period, opts.onPeriod || (() => {})),
-      el('span', { class: 'view-sub' }, `FY${sum.year}${sum.quarter ? ', quarter ' + sum.quarter : ''} to date`)));
+      el('span', { class: 'view-sub' }, `FY${sum.year}, period ${sum.period} scorecard${sum.quarter ? ' · bonus is quarter ' + sum.quarter + ' to date' : ''}`)));
 
     if (sum.areas && sum.areas.length) {
       root.append(el('h2', { class: 'sr-only' }, 'Area rank'),
         el('ol', { class: 'strip' }, sum.areas.map(a => el('li', null,
-          el('div', { class: 'view-sub' }, `Rank ${a.rank} ${a.areaCoach}`),
+          el('div', { class: 'view-sub' }, `Rank ${a.rank} ${a.areaCoach} · P${sum.period} GPA`),
           el('div', { class: 'big' }, a.gpa == null ? WAIT : gpa2(a.gpa))))));
     }
 
     // Sort state: key is 'gpa' or a metric key; asc flips best-first.
     let sort = null;
-    const sortVal = (s, key) => key === 'gpa' ? s.qtd.gpa : s.qtd.values[key];
+    const openCoaches = new Set(); // area coaches whose stores are showing
+    const sortVal = (s, key) => key === 'gpa' ? s.ptd.gpa : s.ptd.values[key];
     const sortedStores = () => {
       if (!sort) return sum.stores;
       const m = cfg.metrics.find(x => x.key === sort.key);
@@ -256,23 +261,44 @@
     const head = el('tr', null,
       el('th', { scope: 'col' }, 'Rank'),
       el('th', { scope: 'col', class: 'l' }, 'Store'),
-      sortTh('gpa', 'GPA (QTD)'),
-      el('th', { scope: 'col' }, 'Bonus on pace'),
+      sortTh('gpa', `GPA (P${sum.period})`),
       cfg.metrics.map(m => sortTh(m.key, m.label)),
+      el('th', { scope: 'col' }, 'Quarter GPA'),
+      el('th', { scope: 'col' }, 'Bonus on pace'),
       el('th', { scope: 'col', class: 'l' }, 'What it takes'));
-    const rows = list.map((s, i) => {
-      const q = s.qtd, cov = coverageText(q);
+    const coachOf = s => s.areaCoach || 'No area coach';
+    const coaches = [...new Set(list.map(coachOf))];
+    const grouped = !flat && coaches.length > 1;
+    const storeRow = (s, i) => {
+      const q = s.qtd, p = s.ptd, cov = coverageText(q), pcov = coverageText(p);
       return el('tr', null,
         el('td', { class: 'num' }, flat ? String(i + 1) : (s.rank == null ? '' : String(s.rank))),
         el('th', { scope: 'row' }, el('a', { class: 'lnk', href: '#store/' + s.storeId }, s.storeName || s.storeId),
-          el('span', { class: 'sub' }, s.areaCoach || '')),
-        el('td', null, gpaText(q), cov && el('span', { class: 'sub' }, cov)),
+          !grouped && el('span', { class: 'sub' }, s.areaCoach || '')),
+        el('td', null, gpaText(p), pcov && el('span', { class: 'sub' }, pcov)),
+        cfg.metrics.map(m => el('td', null, fmt(p.values[m.key], m), gradeChip(p.grades && p.grades[m.key]))),
+        el('td', null, gpaText(q)),
         el('td', null, bonusText(q), cov && el('span', { class: 'sub' }, cov)),
-        cfg.metrics.map(m => el('td', null, fmt(q.values[m.key], m), gradeChip(q.grades && q.grades[m.key]))),
-        el('td', { class: 'take' }, whatItTakes(q, cfg)));
-    });
+        el('td', { class: 'take' }, whatItTakes(p, cfg)));
+    };
+    let rows;
+    if (!grouped) rows = list.map(storeRow);
+    else {
+      // One row per area coach, in area-rank order; its stores drop down under it.
+      const area = c => (sum.areas || []).find(a => a.areaCoach === c) || {};
+      const byRank = (x, y) => (x.rank == null ? 1e9 : x.rank) - (y.rank == null ? 1e9 : y.rank);
+      coaches.sort((x, y) => byRank(area(x), area(y)) || x.localeCompare(y));
+      rows = coaches.flatMap(c => {
+        const mine = list.filter(s => coachOf(s) === c).sort(byRank), a = area(c), isOpen = openCoaches.has(c);
+        const head = el('tr', { class: 'coach' }, el('td', { colSpan: 6 + cfg.metrics.length },
+          el('button', { type: 'button', class: 'coachbtn', 'aria-expanded': String(isOpen),
+            onclick: () => { isOpen ? openCoaches.delete(c) : openCoaches.add(c); draw(); } },
+            `${isOpen ? '▾' : '▸'} ${c} · ${mine.length} ${mine.length === 1 ? 'store' : 'stores'} · GPA ${a.gpa == null ? WAIT : gpa2(a.gpa)}${a.rank == null ? '' : ` · area rank ${a.rank}`}`)));
+        return isOpen ? [head, ...mine.map(storeRow)] : [head];
+      });
+    }
     return el('table', { class: 'aop' },
-      el('caption', { class: 'sr-only' }, 'Stores ranked by quarter-to-date GPA'),
+      el('caption', { class: 'sr-only' }, 'Stores ranked by this period\'s scorecard GPA, with the quarter-to-date bonus'),
       el('thead', null, head), el('tbody', null, rows));
     }
     draw();
@@ -320,9 +346,9 @@
     const tv = weeks.map(w => w.values[m.key]);
     return el('section', { class: 'card' },
       el('h2', null, m.label),
-      el('div', { class: 'kv' }, el('span', null, 'Quarter to date'),
-        el('span', null, fmt(st.qtd.values[m.key], m), gradeChip(st.qtd.grades && st.qtd.grades[m.key]))),
-      el('div', { class: 'kv' }, el('span', null, 'Period to date'), el('span', null, fmt(pv, m))),
+      el('div', { class: 'kv' }, el('span', null, 'Period to date'),
+        el('span', null, fmt(pv, m), gradeChip(st.ptd.grades && st.ptd.grades[m.key]))),
+      el('div', { class: 'kv' }, el('span', null, 'Quarter to date'), el('span', null, fmt(st.qtd.values[m.key], m))),
       el('div', { class: 'kv' }, el('span', null, 'Goal this period'), el('span', null, goal == null ? 'not set' : fmt(goal, m))),
       el('div', { class: 'kv' }, el('span', null, 'Pace'), paceEl),
       trendSvg(tv, goal, `${m.label} by week this period, goal shown as a dashed line`),
@@ -336,7 +362,7 @@
   function renderStore(st, cfg, opts) {
     opts = opts || {};
     const root = el('div');
-    const take = whatItTakes(st.qtd, cfg), cov = coverageText(st.qtd);
+    const take = whatItTakes(st.qtd, cfg), cov = coverageText(st.qtd), ptake = whatItTakes(st.ptd, cfg), pcov = coverageText(st.ptd);
     root.append(el('div', { class: 'bar' },
       el('div', null, el('div', { class: 'view-title' }, st.storeName || st.storeId),
         el('div', { class: 'view-sub' }, `${st.areaCoach || ''} · Period ${st.period}, FY${st.year}`)),
@@ -346,8 +372,12 @@
       el('a', { class: 'lnk no-print', href: '#goals/' + st.storeId }, 'Set goals'),
       el('button', { class: 'btn btn-secondary no-print', type: 'button', onclick: opts.onPrint || (() => window.print()) }, 'Print store sheet')));
     root.append(el('section', { class: 'panel' },
-      el('h2', null, 'Quarter to date'),
-      el('p', null, `GPA ${gpaText(st.qtd)}${cov ? ' (' + cov + ')' : ''}. Bonus on pace ${bonusText(st.qtd)}.`),
+      el('h2', null, `Period ${st.period} scorecard`),
+      el('p', null, `GPA ${gpaText(st.ptd)}${pcov ? ' (' + pcov + ')' : ''}.`),
+      ptake && el('p', null, ptake)),
+      el('section', { class: 'panel' },
+      el('h2', null, 'Quarterly bonus, quarter to date'),
+      el('p', null, `Quarter GPA ${gpaText(st.qtd)}${cov ? ' (' + cov + ')' : ''}. Bonus on pace ${bonusText(st.qtd)}.`),
       take && el('p', null, take)));
     root.append(el('div', { class: 'cards' }, cfg.metrics.map(m => metricCard(m, st, st.period))));
     const focus = cfg.metrics.filter(m => {
