@@ -40,7 +40,7 @@ const scopeIds = async user => {
   return { a, ids: [...access.storesFor(user, a)].sort() };
 };
 
-// Rank by qtd.gpa, highest first, nulls last; ties keep a stable order.
+// Rank by period GPA, highest first, nulls last; ties keep a stable order.
 const rankBy = (items, gpaOf, tie) => {
   const sorted = [...items].sort((x, y) => (gpaOf(y) ?? -1) - (gpaOf(x) ?? -1) || tie(x, y));
   return new Map(sorted.map((it, i) => [it, i + 1]));
@@ -68,12 +68,12 @@ router.get('/summary', wrap(async (req, res) => {
   const byArea = new Map();
   for (const s of stores) byArea.set(s.areaCoach, [...(byArea.get(s.areaCoach) || []), s]);
   for (const list of byArea.values()) {
-    const r = rankBy(list, s => s.qtd.gpa, (x, y) => (x.storeId < y.storeId ? -1 : 1));
+    const r = rankBy(list, s => s.ptd.gpa, (x, y) => (x.storeId < y.storeId ? -1 : 1));
     for (const s of list) s.rank = r.get(s);
   }
   // shortcut: equal-weight area rollup, upgrade to sales-weighted when build() exposes per-store weights
   const areas = [...byArea].map(([areaCoach, list]) => {
-    const values = Object.fromEntries(config.metrics.map(m => [m.key, weighted(list.map(s => ({ value: s.qtd.values[m.key], weight: 1 })))]));
+    const values = Object.fromEntries(config.metrics.map(m => [m.key, weighted(list.map(s => ({ value: s.ptd.values[m.key], weight: 1 })))]));
     return { areaCoach, gpa: gpa(values, config).gpa, rank: null };
   });
   const ar = rankBy(areas, x => x.gpa, (x, y) => String(x.areaCoach).localeCompare(String(y.areaCoach)));

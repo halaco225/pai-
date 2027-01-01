@@ -51,6 +51,7 @@ test('full coverage but FRS otd is still provisional, with the reason', () => {
   expect(r.qtd.coverage).toBe(1);
   expect(r.qtd.provisional).toBe(true);
   expect(r.qtd.reasons).toEqual(['OTD is a preview until the CSR number lands']);
+  expect(r.ptd).toMatchObject({ provisional: true, reasons: ['OTD is a preview until the CSR number lands'] });
 });
 
 test('full coverage and csr otd is final, no reasons; pulled date is reported', () => {
@@ -59,6 +60,9 @@ test('full coverage and csr otd is final, no reasons; pulled date is reported', 
     { storeId: S, weekStart: WK1, metric: 'otd', value: 10, weight: 1, source: 'csr', pulledAt: new Date('2027-01-06T10:00:00Z') }] });
   expect(r.qtd.provisional).toBe(false);
   expect(r.qtd.reasons).toEqual([]);
+  expect(r.ptd).toMatchObject({ provisional: false, reasons: [] });
+  expect(r.ptd.gpa).not.toBeNull();
+  expect(r.ptd).toHaveProperty('next');
   expect(r.fresh.otd).toBe('2027-01-06');
   expect(r.freshKind.otd).toBe('pulled');
   expect(r.freshKind.cos_var).toBe('week');

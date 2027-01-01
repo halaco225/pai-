@@ -139,15 +139,20 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
       fresh[k] = p ?? qWeeks.filter(w => wk[w.weekStart][k] !== null).map(w => w.weekStart).pop() ?? null;
       freshKind[k] = p ? 'pulled' : 'week';
     }
-    const preview = !!qtdValues.otdPreview;
-    const reasons = [];
-    if (q.coverage < 1) reasons.push(Math.round(q.coverage * 100) + '% of weight graded');
-    if (preview) reasons.push('OTD is a preview until the CSR number lands');
+    // Why a grade is not final yet: something is ungraded, or OTD is still the FRS preview.
+    const why = (gr, vals) => {
+      const reasons = [];
+      if (gr.coverage < 1) reasons.push(Math.round(gr.coverage * 100) + '% of weight graded');
+      if (vals.otdPreview) reasons.push('OTD is a preview until the CSR number lands');
+      return { provisional: reasons.length > 0, reasons };
+    };
+    const p = grades(ptdValues);
 
     return [sid, {
       weeks: qWeeks.filter(w => w.period === period).map(w => ({ ...w, values: wk[w.weekStart], ...grades(wk[w.weekStart]) })),
-      ptd: { values: ptdValues, ...grades(ptdValues), pace: paceOf },
-      qtd: { values: qtdValues, ...q, bonus: bonus(q.gpa, config), provisional: q.coverage < 1 || preview, reasons, next: nextStep(qtdValues, config) },
+      // The scorecard GPA is the period's; the quarter only decides the bonus.
+      ptd: { values: ptdValues, ...p, ...why(p, ptdValues), pace: paceOf, next: nextStep(ptdValues, config) },
+      qtd: { values: qtdValues, ...q, bonus: bonus(q.gpa, config), ...why(q, qtdValues), next: nextStep(qtdValues, config) },
       goals: g, fresh, freshKind,
     }];
   }));

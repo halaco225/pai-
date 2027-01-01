@@ -38,7 +38,7 @@ const assignments = {
 };
 const coachA = { username: 'coacha', name: 'Coach A', role: 'area_coach', scope: { type: 'area_coach', ac_name: 'Coach A' } };
 const rdo = { username: 'rdox', name: 'Region X', role: 'rdo', admin: true, scope: { type: 'rdo', rc_name: 'Region X', area_coaches: ['Coach A', 'Coach B'] } };
-const q = (gpaV, values = {}) => ({ qtd: { gpa: gpaV, values: { win: null, otd: null, retention: null, ...values }, next: null }, ptd: {}, weeks: [], goals: {}, fresh: {} });
+const q = (gpaV, values = {}) => { const v = { gpa: gpaV, values: { win: null, otd: null, retention: null, ...values }, next: null }; return { qtd: v, ptd: v, weeks: [], goals: {}, fresh: {} }; };
 const Q = '?year=2099&period=2';
 
 beforeEach(() => {
