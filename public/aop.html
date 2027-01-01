@@ -329,6 +329,90 @@
     return svg;
   }
 
+  const paceText = (pace, goal, m) => !pace ? (goal == null ? 'not set' : WAIT)
+    : pace.status === 'on' ? 'on pace' : (pace.status === 'ahead' ? 'ahead by ' : 'behind by ') + fmtGap(pace.gap, m);
+  const goalOf = (st, m) => { const g = st.goals && st.goals[m.key] && st.goals[m.key][st.period]; return g && g.goal != null ? g.goal : null; };
+
+  // Jump to another store without going back to the list. Names that repeat get their number.
+  function storePicker(stores, currentId) {
+    const names = stores.map(s => s.storeName || s.storeId);
+    const label = s => { const n = s.storeName || s.storeId; return names.filter(x => x === n).length > 1 ? `${n} (${s.storeId})` : n; };
+    const opt = s => el('option', { value: s.storeId, selected: s.storeId === currentId }, label(s));
+    const byName = (x, y) => label(x).localeCompare(label(y));
+    const coaches = [...new Set(stores.map(s => s.areaCoach || 'No area coach'))].sort();
+    const sel = el('select', { id: 'storeSel', onchange: e => { location.hash = '#store/' + e.target.value; } },
+      coaches.length > 1
+        ? coaches.map(c => el('optgroup', { label: c }, stores.filter(s => (s.areaCoach || 'No area coach') === c).sort(byName).map(opt)))
+        : [...stores].sort(byName).map(opt));
+    return el('div', { class: 'no-print' }, el('label', { for: 'storeSel' }, 'Store'), sel);
+  }
+
+  // The store sheet as a picture, so a coach can text or email it to the RGM.
+  function storeSheet(st, cfg) {
+    const W = 1200, PAD = 60, c = document.createElement('canvas'), x = c.getContext('2d');
+    const lines = []; // [text, font, color, gapAfter] or a row of cells
+    const wrap = (text, font, width) => {
+      x.font = font;
+      const out = []; let cur = '';
+      for (const w of String(text).split(/\s+/)) {
+        if (cur && x.measureText(cur + ' ' + w).width > width) { out.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w;
+      }
+      if (cur) out.push(cur);
+      return out;
+    };
+    const F = (size, bold) => `${bold ? '700 ' : ''}${size}px Arial, Helvetica, sans-serif`;
+    const text = (t, size, bold, color, gap) => { for (const l of wrap(t, F(size, bold), W - 2 * PAD)) lines.push({ t: l, font: F(size, bold), color: color || '#000', h: Math.round(size * 1.45) }); if (gap) lines.push({ h: gap }); };
+    const cols = [0, 300, 500, 610, 770, 960], heads = ['Metric', 'Period to date', 'Grade', 'Goal', 'Pace', 'Quarter to date'];
+    const row = (cells, bold, rule) => lines.push({ cells, font: F(22, bold), h: 44, rule });
+
+    const pcov = coverageText(st.ptd), cov = coverageText(st.qtd), ptake = whatItTakes(st.ptd, cfg), take = whatItTakes(st.qtd, cfg);
+    text(st.storeName || st.storeId, 44, true, '#000', 4);
+    text(`${st.areaCoach || ''} · Period ${st.period}, FY${st.year}`, 24, false, '#444', 26);
+    text(`Period ${st.period} scorecard: GPA ${gpaText(st.ptd)}${pcov ? ' (' + pcov + ')' : ''}`, 28, true, '#000', 4);
+    if (ptake) text(ptake, 22, false, '#222');
+    lines.push({ h: 18 });
+    text(`Quarterly bonus, quarter to date: Quarter GPA ${gpaText(st.qtd)}. Bonus on pace ${bonusText(st.qtd)}.`, 24, true, '#000', 4);
+    if (cov) text(cov, 20, false, '#444');
+    if (take) text(take, 22, false, '#222');
+    lines.push({ h: 26 });
+    row(heads, true, true);
+    for (const m of cfg.metrics) {
+      const g = st.ptd.grades && st.ptd.grades[m.key], goal = goalOf(st, m);
+      row([m.label, fmt(st.ptd.values[m.key], m) + (m.key === 'otd' && st.ptd.values.otdPreview ? ' (preview)' : ''), g == null ? '' : g + ' of 5',
+        goal == null ? 'not set' : fmt(goal, m), paceText(st.ptd.pace && st.ptd.pace[m.key], goal, m), fmt(st.qtd.values[m.key], m)], false, true);
+    }
+    const focus = cfg.metrics.filter(m => { const g = st.goals && st.goals[m.key] && st.goals[m.key][st.period]; return g && g.focus && g.tactics; });
+    if (focus.length) {
+      lines.push({ h: 30 });
+      text('Focus tactics', 28, true, '#000', 6);
+      for (const m of focus) { text(m.label, 22, true); text(st.goals[m.key][st.period].tactics, 22, false, '#222', 12); }
+    }
+    lines.push({ h: 24 });
+    text(`P.AI AOP Tracker · made ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`, 18, false, '#666');
+
+    c.width = W; c.height = PAD * 2 + lines.reduce((n, l) => n + l.h, 0);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.textBaseline = 'top';
+    let y = PAD;
+    for (const l of lines) {
+      if (l.t) { x.font = l.font; x.fillStyle = l.color; x.fillText(l.t, PAD, y); }
+      if (l.cells) {
+        x.font = l.font; x.fillStyle = '#000';
+        l.cells.forEach((t, i) => x.fillText(String(t), PAD + cols[i], y + 10, (cols[i + 1] || W - 2 * PAD) - cols[i] - 12));
+        if (l.rule) { x.fillStyle = '#bbb'; x.fillRect(PAD, y + l.h - 1, W - 2 * PAD, 1); }
+      }
+      y += l.h;
+    }
+    return c;
+  }
+  function downloadSheet(st, cfg) {
+    storeSheet(st, cfg).toBlob(b => {
+      const a = el('a', { href: URL.createObjectURL(b), download: `${String(st.storeName || st.storeId).replace(/[^\w-]+/g, '-')}-P${st.period}-FY${st.year}.png` });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, 'image/png');
+  }
+
   function metricCard(m, st, period) {
     const weeks = (st.weeks || []).filter(w => w.period === period);
     // latest week of this period that has a value for this metric
@@ -340,9 +424,7 @@
     if (m.key === 'otd' && (st.qtd.values.otdPreview || st.ptd.values.otdPreview || (last && last.values.otdPreview))) flags.push('preview, not official');
     const toDate = last && ((m.key === 'win' && last.values.winPtd) || (m.key === 'otd' && last.values.otdPreview));
     if (m.key === 'win' && toDate) flags.push('period to date');
-    const paceEl = !pace ? el('span', null, goal == null ? 'not set' : WAIT)
-      : el('span', { class: pace.status === 'behind' ? 'behind' : 'on' },
-        pace.status === 'on' ? 'on pace' : (pace.status === 'ahead' ? 'ahead by ' : 'behind by ') + fmtGap(pace.gap, m));
+    const paceEl = el('span', pace ? { class: pace.status === 'behind' ? 'behind' : 'on' } : null, paceText(pace, goal, m));
     const tv = weeks.map(w => w.values[m.key]);
     return el('section', { class: 'card' },
       el('h2', null, m.label),
@@ -363,14 +445,16 @@
     opts = opts || {};
     const root = el('div');
     const take = whatItTakes(st.qtd, cfg), cov = coverageText(st.qtd), ptake = whatItTakes(st.ptd, cfg), pcov = coverageText(st.ptd);
+    root.append(el('div', { class: 'bar no-print' },
+      el('a', { class: 'btn btn-secondary', href: '#' }, '\u2190 All stores'),
+      opts.stores && opts.stores.length > 1 && storePicker(opts.stores, st.storeId)));
     root.append(el('div', { class: 'bar' },
       el('div', null, el('div', { class: 'view-title' }, st.storeName || st.storeId),
         el('div', { class: 'view-sub' }, `${st.areaCoach || ''} · Period ${st.period}, FY${st.year}`)),
       el('span', { class: 'spacer' }),
       periodPicker(st.period, opts.onPeriod || (() => {})),
-      el('a', { class: 'lnk no-print', href: '#' }, 'All stores'),
       el('a', { class: 'lnk no-print', href: '#goals/' + st.storeId }, 'Set goals'),
-      el('button', { class: 'btn btn-secondary no-print', type: 'button', onclick: opts.onPrint || (() => window.print()) }, 'Print store sheet')));
+      el('button', { class: 'btn btn-secondary no-print', type: 'button', onclick: opts.onDownload || (() => downloadSheet(st, cfg)) }, 'Download store sheet')));
     root.append(el('section', { class: 'panel' },
       el('h2', null, `Period ${st.period} scorecard`),
       el('p', null, `GPA ${gpaText(st.ptd)}${pcov ? ' (' + pcov + ')' : ''}.`),
@@ -494,7 +578,7 @@
     return root;
   }
 
-  window.AOP = { renderArea, renderStore, renderGoals, whatItTakes, quarterPeriods, fmt };
+  window.AOP = { renderArea, renderStore, renderGoals, whatItTakes, quarterPeriods, fmt, storeSheet };
 
   // ---------- controller ----------
   let period = null, token = 0;
@@ -523,7 +607,7 @@
         if (mine !== token) return;
         period = st.period;
         node = kind === 'store'
-          ? renderStore(st, sum.config, { onPeriod: setPeriod })
+          ? renderStore(st, sum.config, { onPeriod: setPeriod, stores: sum.stores })
           : renderGoals(st, sum.config, quarterPeriods(sum.quarter, st.period, sum.config), {
               onSave: async payloads => {
                 const res = {};
