@@ -147,11 +147,21 @@ function build({ storeIds, year, period, config, frsByWeek = {}, actuals = [], g
       return { provisional: reasons.length > 0, reasons };
     };
     const p = grades(ptdValues);
+    // Last week's standing: the period before its latest week with any data, for the week-over-week arrows.
+    const lastIdx = cur.ws.map(w => KEYS.some(k => wk[w.weekStart][k] !== null)).lastIndexOf(true);
+    let prev = null;
+    if (lastIdx > 0) {
+      const pw = cur.ws.slice(0, lastIdx);
+      const values = { sales_growth: roll(pw), cos_var: wvar(pw, 'cos_var_pct'), col_var: wvar(pw, 'total_labor_var_pct'), otd: otdOf(pw).value, win: latest(pw, 'win'), retention: latest(pw, 'retention') };
+      const pg = grades(values);
+      prev = { values, gpa: pg.gpa, coverage: pg.coverage };
+    }
 
     return [sid, {
+      history: ps.map((x, i) => ({ period: qPeriods[i], gpa: grades(x.values).gpa })),
       weeks: qWeeks.filter(w => w.period === period).map(w => ({ ...w, values: wk[w.weekStart], ...grades(wk[w.weekStart]) })),
       // The scorecard GPA is the period's; the quarter only decides the bonus.
-      ptd: { values: ptdValues, ...p, ...why(p, ptdValues), pace: paceOf, next: nextStep(ptdValues, config) },
+      ptd: { values: ptdValues, ...p, ...why(p, ptdValues), prev, pace: paceOf, next: nextStep(ptdValues, config) },
       qtd: { values: qtdValues, ...q, bonus: bonus(q.gpa, config), ...why(q, qtdValues), next: nextStep(qtdValues, config) },
       goals: g, fresh, freshKind,
     }];

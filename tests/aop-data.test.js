@@ -124,6 +124,24 @@ test('ptd otd is the latest FRS week of the period', () => {
   expect(r.ptd.values.otd).toBe(12);
 });
 
+test('prev is the period as it stood before the latest week with data', () => {
+  const r = run({ frsByWeek: { [WK1]: [fr('otd', 15)], [WK2]: [fr('otd', 12)] } });
+  expect(r.ptd.prev.values.otd).toBe(15);
+  expect(r.ptd.prev.gpa).toBeLessThan(r.ptd.gpa);
+  expect(r.ptd.prev.coverage).toBe(r.ptd.coverage);
+  expect(run({ frsByWeek: { [WK1]: [fr('otd', 15)] } }).ptd.prev).toBeNull();
+  expect(run({}).ptd.prev).toBeNull();
+});
+
+test('history is one GPA per period of the quarter so far', () => {
+  const r = build({ storeIds: [S], year: 2027, period: 2, config: cfg, winPeriods: [
+    { storeId: S, periodEnd: '2027-01-25', value: 50, weight: 10 },
+    { storeId: S, periodEnd: '2027-02-22', value: 70, weight: 10 }] })[S];
+  expect(r.history.map(h => h.period)).toEqual([1, 2]);
+  expect(r.history[0].gpa).toBeLessThan(r.history[1].gpa);
+  expect(r.history[1].gpa).toBe(r.ptd.gpa);
+});
+
 describe('load', () => {
   test('no config is NO_CONFIG', async () => {
     aopDb.getConfig.mockResolvedValue(null);

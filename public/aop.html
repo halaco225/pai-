@@ -35,7 +35,10 @@
   .aop th[scope=row] { font-weight: 700; }
   .aop td.take { text-align: left; min-width: 220px; max-width: 320px; white-space: normal; color: var(--text-secondary); }
   .aop tr.coach td { background: var(--surface-2); padding: 0; text-align: left; }
-  .coachbtn { display: block; width: 100%; padding: 12px 14px; background: none; border: 0; color: var(--text-primary, inherit); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+  .coachrow { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+  .arrow { font-size: 12px; }
+  .aop td.m { white-space: nowrap; }
+  .coachbtn { display: block; padding: 12px 14px; background: none; border: 0; color: var(--text-primary, inherit); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
   .coachbtn:hover { color: var(--accent, inherit); }
   .aop .sub { display: block; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
   .sortbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
@@ -184,6 +187,21 @@
     return `${m.label} is ${fmt(qtd.values[nx.key], m)}. ${gap} ${m.dir === 'low' ? 'less' : 'more'} gets a ${grade}, GPA goes to ${gpa2(nx.gpa)}${tail}.`;
   }
 
+  // Which way a number moved since last week, and whether that helped. Null when it did not move.
+  function moved(now, before, m) {
+    if (now == null || before == null || (m ? num(now) === num(before) : gpa2(now) === gpa2(before))) return null;
+    const up = now > before, good = m && m.dir === 'low' ? !up : up;
+    return { up, good, word: `${good ? 'Better' : 'Worse'} than last week (${m ? fmt(before, m) : gpa2(before)})` };
+  }
+  function trendEl(now, before, m) {
+    const t = moved(now, before, m);
+    return t && el('span', { class: 'arrow ' + (t.good ? 'on' : 'behind'), title: t.word }, t.up ? ' \u25B2' : ' \u25BC', el('span', { class: 'sr-only' }, t.word));
+  }
+  // The GPA only compares fairly when the same metrics were graded both weeks.
+  const gpaPrev = p => (p.prev && p.prev.coverage === p.coverage ? p.prev.gpa : null);
+  const historyText = h => h.map(x => `P${x.period} ${x.gpa == null ? WAIT : gpa2(x.gpa)}`).join(' \u00B7 ');
+  const hasHistory = s => Array.isArray(s.history) && s.history.length > 1;
+
   // GPA and bonus cells for one store's qtd.
   function gpaText(qtd) {
     if (qtd.gpa == null) return WAIT;
@@ -223,11 +241,26 @@
       periodPicker(sum.period, opts.onPeriod || (() => {})),
       el('span', { class: 'view-sub' }, `FY${sum.year}, period ${sum.period} scorecard${sum.quarter ? ' · bonus is quarter ' + sum.quarter + ' to date' : ''}`)));
 
+    // What this coach's stores are on pace to earn this quarter, against every store earning the top band.
+    const bonusLine = coach => {
+      const mine = sum.stores.filter(s => s.areaCoach === coach);
+      const max = Math.max(0, ...(cfg.bonus || []).map(b => b.amount)) * mine.length;
+      if (!max) return '';
+      const have = mine.filter(s => s.qtd.gpa != null && s.qtd.bonus != null);
+      return `Bonus on pace ${have.length ? money(have.reduce((n, s) => n + s.qtd.bonus, 0)) : WAIT} of ${money(max)}${have.some(s => s.qtd.provisional) ? ' provisional' : ''}`;
+    };
+    // One picture per store; the browser may ask once to allow several downloads.
+    const dlBtn = (list, label, aria) => el('button', { type: 'button', class: 'btn btn-secondary no-print', 'aria-label': aria, onclick: async e => {
+      const b = e.currentTarget; b.disabled = true;
+      for (const s of list) { (opts.onDownload || downloadSheet)({ ...s, year: sum.year, period: sum.period }, cfg); await new Promise(r => setTimeout(r, 400)); }
+      b.disabled = false;
+    } }, label);
     if (sum.areas && sum.areas.length) {
       root.append(el('h2', { class: 'sr-only' }, 'Area rank'),
         el('ol', { class: 'strip' }, sum.areas.map(a => el('li', null,
           el('div', { class: 'view-sub' }, `Rank ${a.rank} ${a.areaCoach} · P${sum.period} GPA`),
-          el('div', { class: 'big' }, a.gpa == null ? WAIT : gpa2(a.gpa))))));
+          el('div', { class: 'big' }, a.gpa == null ? WAIT : gpa2(a.gpa)),
+          bonusLine(a.areaCoach) && el('div', { class: 'view-sub' }, bonusLine(a.areaCoach))))));
     }
 
     // Sort state: key is 'gpa' or a metric key; asc flips best-first.
@@ -275,8 +308,8 @@
         el('td', { class: 'num' }, flat ? String(i + 1) : (s.rank == null ? '' : String(s.rank))),
         el('th', { scope: 'row' }, el('a', { class: 'lnk', href: '#store/' + s.storeId }, s.storeName || s.storeId),
           !grouped && el('span', { class: 'sub' }, s.areaCoach || '')),
-        el('td', null, gpaText(p), pcov && el('span', { class: 'sub' }, pcov)),
-        cfg.metrics.map(m => el('td', null, fmt(p.values[m.key], m), gradeChip(p.grades && p.grades[m.key]))),
+        el('td', null, gpaText(p), trendEl(p.gpa, gpaPrev(p)), pcov && el('span', { class: 'sub' }, pcov), hasHistory(s) && el('span', { class: 'sub' }, historyText(s.history))),
+        cfg.metrics.map(m => el('td', { class: 'm' }, fmt(p.values[m.key], m), p.prev && trendEl(p.values[m.key], p.prev.values[m.key], m), gradeChip(p.grades && p.grades[m.key]))),
         el('td', null, gpaText(q)),
         el('td', null, bonusText(q), cov && el('span', { class: 'sub' }, cov)),
         el('td', { class: 'take' }, whatItTakes(p, cfg)));
@@ -290,10 +323,11 @@
       coaches.sort((x, y) => byRank(area(x), area(y)) || x.localeCompare(y));
       rows = coaches.flatMap(c => {
         const mine = list.filter(s => coachOf(s) === c).sort(byRank), a = area(c), isOpen = openCoaches.has(c);
-        const head = el('tr', { class: 'coach' }, el('td', { colSpan: 6 + cfg.metrics.length },
+        const head = el('tr', { class: 'coach' }, el('td', { colSpan: 6 + cfg.metrics.length }, el('div', { class: 'coachrow' },
           el('button', { type: 'button', class: 'coachbtn', 'aria-expanded': String(isOpen),
             onclick: () => { isOpen ? openCoaches.delete(c) : openCoaches.add(c); draw(); } },
-            `${isOpen ? '▾' : '▸'} ${c} · ${mine.length} ${mine.length === 1 ? 'store' : 'stores'} · GPA ${a.gpa == null ? WAIT : gpa2(a.gpa)}${a.rank == null ? '' : ` · area rank ${a.rank}`}`)));
+            `${isOpen ? '▾' : '▸'} ${c} · ${mine.length} ${mine.length === 1 ? 'store' : 'stores'} · GPA ${a.gpa == null ? WAIT : gpa2(a.gpa)}${a.rank == null ? '' : ` · area rank ${a.rank}`}`),
+          dlBtn(mine, 'Download sheets', `Download store sheets for ${c}`))));
         return isOpen ? [head, ...mine.map(storeRow)] : [head];
       });
     }
@@ -302,7 +336,8 @@
       el('thead', null, head), el('tbody', null, rows));
     }
     draw();
-    root.append(el('div', { class: 'bar' }, reset), tableBox);
+    const oneCoach = new Set(sum.stores.map(s => s.areaCoach)).size === 1 && sum.stores.length > 1;
+    root.append(el('div', { class: 'bar' }, reset, oneCoach && dlBtn(sum.stores, 'Download all store sheets')), tableBox);
     return root;
   }
 
@@ -370,6 +405,7 @@
     text(`${st.areaCoach || ''} · Period ${st.period}, FY${st.year}`, 24, false, '#444', 26);
     text(`Period ${st.period} scorecard: GPA ${gpaText(st.ptd)}${pcov ? ' (' + pcov + ')' : ''}`, 28, true, '#000', 4);
     if (ptake) text(ptake, 22, false, '#222');
+    if (hasHistory(st)) text('This quarter: ' + historyText(st.history), 22, false, '#222');
     lines.push({ h: 18 });
     text(`Quarterly bonus, quarter to date: Quarter GPA ${gpaText(st.qtd)}. Bonus on pace ${bonusText(st.qtd)}.`, 24, true, '#000', 4);
     if (cov) text(cov, 20, false, '#444');
@@ -378,7 +414,8 @@
     row(heads, true, true);
     for (const m of cfg.metrics) {
       const g = st.ptd.grades && st.ptd.grades[m.key], goal = goalOf(st, m);
-      row([m.label, fmt(st.ptd.values[m.key], m) + (m.key === 'otd' && st.ptd.values.otdPreview ? ' (preview)' : ''), g == null ? '' : g + ' of 5',
+      const mv = st.ptd.prev && moved(st.ptd.values[m.key], st.ptd.prev.values[m.key], m);
+      row([m.label, fmt(st.ptd.values[m.key], m) + (mv ? (mv.up ? ' \u25B2' : ' \u25BC') : '') + (m.key === 'otd' && st.ptd.values.otdPreview ? ' (preview)' : ''), g == null ? '' : g + ' of 5',
         goal == null ? 'not set' : fmt(goal, m), paceText(st.ptd.pace && st.ptd.pace[m.key], goal, m), fmt(st.qtd.values[m.key], m)], false, true);
     }
     const focus = cfg.metrics.filter(m => { const g = st.goals && st.goals[m.key] && st.goals[m.key][st.period]; return g && g.focus && g.tactics; });
@@ -429,7 +466,7 @@
     return el('section', { class: 'card' },
       el('h2', null, m.label),
       el('div', { class: 'kv' }, el('span', null, 'Period to date'),
-        el('span', null, fmt(pv, m), gradeChip(st.ptd.grades && st.ptd.grades[m.key]))),
+        el('span', null, fmt(pv, m), st.ptd.prev && trendEl(pv, st.ptd.prev.values[m.key], m), gradeChip(st.ptd.grades && st.ptd.grades[m.key]))),
       el('div', { class: 'kv' }, el('span', null, 'Quarter to date'), el('span', null, fmt(st.qtd.values[m.key], m))),
       el('div', { class: 'kv' }, el('span', null, 'Goal this period'), el('span', null, goal == null ? 'not set' : fmt(goal, m))),
       el('div', { class: 'kv' }, el('span', null, 'Pace'), paceEl),
@@ -457,7 +494,8 @@
       el('button', { class: 'btn btn-secondary no-print', type: 'button', onclick: opts.onDownload || (() => downloadSheet(st, cfg)) }, 'Download store sheet')));
     root.append(el('section', { class: 'panel' },
       el('h2', null, `Period ${st.period} scorecard`),
-      el('p', null, `GPA ${gpaText(st.ptd)}${pcov ? ' (' + pcov + ')' : ''}.`),
+      el('p', null, `GPA ${gpaText(st.ptd)}`, trendEl(st.ptd.gpa, gpaPrev(st.ptd)), `${pcov ? ' (' + pcov + ')' : ''}.`),
+      hasHistory(st) && el('p', null, 'This quarter: ' + historyText(st.history)),
       ptake && el('p', null, ptake)),
       el('section', { class: 'panel' },
       el('h2', null, 'Quarterly bonus, quarter to date'),
