@@ -10,7 +10,7 @@
     // href, label, icon, other paths that are the same module
     ['/intel', 'Daily Intel', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>', ['/daily-intel']],
     ['/velocity', 'Velocity', '<polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/>'],
-    ['/tracker', 'Tracker', '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>'],
+    ['/tracker', '1:1 Tracker', '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>'],
     ['/audits', 'Auditor', '<path d="M9 2h6a2 2 0 0 1 2 2v1h2a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a2 2 0 0 1 2-2z"/><path d="M9 13l2 2 4-4"/>'],
     ['/frs', 'FRS Review', '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>'],
     ['/labor', 'Labor', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
