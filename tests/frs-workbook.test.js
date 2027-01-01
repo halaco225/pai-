@@ -1,0 +1,139 @@
+// The shared Excel workbook merged into a loaded week. Mocks only: no database, no real workbook.
+const express = require('express');
+const request = require('supertest');
+
+let mockUser;
+jest.mock('../middleware/auth', () => ({ requireAuth: (req, res, next) => { req.session = { user: mockUser }; next(); } }));
+jest.mock('../routes/auth', () => ({ USER_ROSTER: [{ username: 'coacha', name: 'Coach A', role: 'area_coach' }] }));
+jest.mock('../services/frs-db');
+jest.mock('../services/rc-db');
+jest.mock('../services/intel-ods', () => ({ pullReport: jest.fn() }));
+
+const db = require('../services/frs-db');
+const workbook = require('../services/frs-workbook');
+
+const WEEK = { weekStart: '2026-12-22', weekEnd: '2026-12-28', year: 2026, period: 13, week: 4 };
+const sv = (storeId, metricKey, num, over = {}) => ({ rowType: 'store', rowKey: storeId, storeId, rowOrder: 7, metricKey, num, text: null, source: 'frs', ...over });
+const note = (body, authorName = null) => ({ body, authorName, writtenAt: '2026-12-29T15:00:00.00' });
+const sheetOf = (values, flags, unknownHeaders = []) => ({ parsed: { values, unknownHeaders, storeCount: 1 }, flags, skipped: 3 });
+const run = (sheet, write = true) => workbook.mergeWorkbook({ week: WEEK, sheet, roster: require('../routes/auth').USER_ROSTER, fileName: 'wb.xlsx', by: 'boss', write });
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  db.getValues.mockResolvedValue([sv('000001', 'cos_var_pct', 1.5), sv('000001', 'rgm_hours', 40)]);
+  db.getFlags.mockResolvedValue([]);
+  db.getWeekComments.mockResolvedValue([]);
+  db.getAssignments.mockResolvedValue({});
+  db.insertFlag.mockImplementation(async f => ({ id: 'new-' + f.metricKey, ...f }));
+});
+
+test('a count-only run saves nothing', async () => {
+  const r = await run(sheetOf([sv('000001', 'x_top_i9', null, { text: '2' })], [
+    { storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Over ordered')] },
+  ], [{ key: 'x_top_i9', header: 'I-9 Pending', block: 'top' }]), false);
+  expect(r).toMatchObject({ written: false, commentsAdded: 1, cellsNew: 1, valuesFilled: 1, newColumns: ['I-9 Pending'], notOnStoreRows: 3 });
+  for (const fn of [db.insertFlag, db.addComment, db.upsertValues, db.ensureMetric, db.saveWeekLoad, db.setFlagStatus]) expect(fn).not.toHaveBeenCalled();
+});
+
+test('comments land on the cell with their author and time, and a nameless one is labelled', async () => {
+  const r = await run(sheetOf([], [{ storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Over ordered'), note('Fixed', 'Coach A')] }]));
+  expect(db.insertFlag).toHaveBeenCalledWith({ weekStart: '2026-12-22', storeId: '000001', metricKey: 'cos_var_pct', origin: 'manual', status: 'answered', by: 'boss' });
+  expect(db.addComment).toHaveBeenCalledWith({ flagId: 'new-cos_var_pct', author: null, authorName: 'FRS workbook', body: 'Over ordered', writtenAt: '2026-12-29T15:00:00.00', imported: true });
+  expect(db.addComment).toHaveBeenCalledWith(expect.objectContaining({ author: 'coacha', authorName: 'Coach A', body: 'Fixed' }));
+  expect(r).toMatchObject({ written: true, commentsAdded: 2, noName: 1 });
+  expect(db.saveWeekLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workbook', fileName: 'wb.xlsx', loadedBy: 'boss' }));
+});
+
+test('a flag P.AI already raised is answered, not duplicated; a closed one stays closed', async () => {
+  db.getFlags.mockResolvedValue([
+    { id: 'f1', storeId: '000001', metricKey: 'cos_var_pct', status: 'waiting', origin: 'auto' },
+    { id: 'f2', storeId: '000001', metricKey: 'rgm_hours', status: 'closed', origin: 'auto' },
+  ]);
+  db.insertFlag.mockImplementation(async f => ({ id: f.metricKey === 'rgm_hours' ? 'f2' : 'f1', status: f.metricKey === 'rgm_hours' ? 'closed' : 'waiting', storeId: f.storeId }));
+  const r = await run(sheetOf([], [
+    { storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Why')] },
+    { storeId: '000001', metricKey: 'rgm_hours', comments: [note('Vacation')] },
+  ]));
+  expect(r).toMatchObject({ cellsMatched: 2, cellsNew: 0, piOnly: 0 });
+  expect(db.setFlagStatus).toHaveBeenCalledTimes(1);
+  expect(db.setFlagStatus).toHaveBeenCalledWith('f1', 'answered', 'boss');
+});
+
+test('a second run adds nothing, and a repeated body is counted, not collapsed', async () => {
+  db.getFlags.mockResolvedValue([{ id: 'f1', storeId: '000001', metricKey: 'cos_var_pct', status: 'answered', origin: 'manual' }]);
+  db.getWeekComments.mockResolvedValue([{ flagId: 'f1', body: 'Termed' }]);
+  const r = await run(sheetOf([], [{ storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Termed'), note(' Termed ')] }]));
+  expect(r).toMatchObject({ commentsAdded: 1, commentsAlready: 1 });
+  expect(db.addComment).toHaveBeenCalledTimes(1);
+});
+
+test('a yellow cell with no comment becomes a hand-made waiting flag; one already flagged is left alone', async () => {
+  db.getFlags.mockResolvedValue([{ id: 'f2', storeId: '000001', metricKey: 'rgm_hours', status: 'waiting', origin: 'auto' }]);
+  const r = await run(sheetOf([], [
+    { storeId: '000001', metricKey: 'cos_var_pct', comments: [] },
+    { storeId: '000001', metricKey: 'rgm_hours', comments: [] },
+  ]));
+  expect(r).toMatchObject({ highlightsNew: 1, highlightsMatched: 1, commentsAdded: 0 });
+  expect(db.insertFlag).toHaveBeenCalledTimes(1);
+  expect(db.insertFlag).toHaveBeenCalledWith(expect.objectContaining({ metricKey: 'cos_var_pct', origin: 'manual', status: 'waiting' }));
+  expect(db.addComment).not.toHaveBeenCalled();
+});
+
+test('no loaded number is changed: only blanks are filled, differences are counted, stray headers and other stores dropped', async () => {
+  const r = await run(sheetOf([
+    sv('000001', 'cos_var_pct', 1.5), sv('000001', 'rgm_hours', 44),
+    sv('000001', 'x_top_i9', 2, { rowOrder: 99 }), sv('000001', 'x_top_454', 5), sv('000009', 'x_top_i9', 1),
+    { rowType: 'total', rowKey: 'Area', storeId: null, rowOrder: 1, metricKey: 'x_top_i9', num: 3, text: null, source: 'frs' },
+  ], [{ storeId: '000009', metricKey: 'x_top_i9', comments: [note('x')] }],
+  [{ key: 'x_top_i9', header: 'I-9 Pending', block: 'top' }, { key: 'x_top_454', header: '454', block: 'top' }]));
+  expect(r).toMatchObject({ numbersSame: 1, numbersDiffer: 1, differBy: { rgm_hours: 1 }, valuesFilled: 1, notInWeek: 1 });
+  expect(db.upsertValues).toHaveBeenCalledWith('2026-12-22', [expect.objectContaining({ storeId: '000001', metricKey: 'x_top_i9', num: 2, rowOrder: 7, source: 'workbook' })]);
+  expect(db.ensureMetric).toHaveBeenCalledTimes(1);
+  expect(db.ensureMetric).toHaveBeenCalledWith('x_top_i9', 'I-9 Pending', 'top');
+  expect(db.insertFlag).not.toHaveBeenCalled();
+});
+
+test('a week with no stores loaded is refused', async () => {
+  db.getValues.mockResolvedValue([]);
+  await expect(run(sheetOf([], []))).rejects.toThrow('Load the FRS for that week first');
+});
+
+describe('POST /api/frs/upload/workbook', () => {
+  const app = express();
+  app.use('/api/frs', require('../routes/frs'));
+  const admin = { username: 'boss', name: 'Region X', role: 'rdo', scope: { type: 'rdo', rc_name: 'Region X', area_coaches: ['Coach A'] } };
+  const post = fields => {
+    const r = request(app).post('/api/frs/upload/workbook');
+    for (const [k, v] of Object.entries(fields)) r.field(k, v);
+    return r.attach('file', Buffer.from('x'), 'wb.xlsx');
+  };
+
+  test('a coach is refused', async () => {
+    mockUser = { username: 'coacha', name: 'Coach A', role: 'area_coach', scope: { type: 'area_coach', ac_name: 'Coach A' } };
+    expect((await post({ weekStart: '2026-12-22' })).status).toBe(403);
+  });
+
+  test('a file that is not a workbook, or a workbook without the week, is refused and nothing is saved', async () => {
+    mockUser = admin;
+    const bad = await request(app).post('/api/frs/upload/workbook').field('weekStart', '2026-12-22').attach('file', Buffer.from('a,b'), 'wb.csv');
+    expect(bad.body.error).toBe('Not an Excel workbook');
+    const spy = jest.spyOn(workbook, 'readWeek').mockRejectedValue(new Error('No p13w4 tab in that workbook'));
+    const res = await post({ weekStart: '2026-12-22', confirm: 'yes' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('No p13w4 tab in that workbook');
+    expect(db.saveWeekLoad).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  test('without confirm it only counts; with confirm=yes it writes', async () => {
+    mockUser = admin;
+    const spy = jest.spyOn(workbook, 'readWeek').mockResolvedValue(sheetOf([], [{ storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Why')] }]));
+    const dry = await post({ weekStart: '2026-12-22' });
+    expect(dry.body).toMatchObject({ written: false, commentsAdded: 1 });
+    expect(db.addComment).not.toHaveBeenCalled();
+    const wet = await post({ weekStart: '2026-12-22', confirm: 'yes' });
+    expect(wet.body).toMatchObject({ written: true, commentsAdded: 1 });
+    expect(db.addComment).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+});

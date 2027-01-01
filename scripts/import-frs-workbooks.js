@@ -233,7 +233,7 @@ function weekAction({ hasImportLoad, importedCommentCount, seenThisRun, hasLiveL
   return importedCommentCount > 0 ? 'skip-partial' : 'import';
 }
 
-module.exports = { statusFromFill, weekFromSheetName, parseThreaded, matchAuthor, weekAction };
+module.exports = { statusFromFill, weekFromSheetName, parseThreaded, matchAuthor, weekAction, loadWorkbook, readSheet };
 
 if (require.main === module) {
   run(process.argv.slice(2)).then(code => process.exit(code), e => { console.error(e.message); process.exit(1); });

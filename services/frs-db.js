@@ -362,6 +362,15 @@ async function addComment({ flagId, author, authorName, body, writtenAt, importe
   return toComment(rows[0]);
 }
 
+// Every comment on a week's flags, to tell which of a workbook's are already here.
+async function getWeekComments(weekStart) {
+  const p = getPool();
+  if (!p) return [];
+  const { rows } = await p.query(
+    `SELECT c.flag_id, c.body FROM frs_comments c JOIN frs_flags f ON f.id = c.flag_id WHERE f.week_start = $1`, [weekStart]);
+  return rows.map(r => ({ flagId: r.flag_id, body: r.body }));
+}
+
 async function countImportedComments(weekStart) {
   const p = getPool();
   if (!p) return 0;
@@ -459,5 +468,5 @@ module.exports = {
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
   setFlagFollowUp, clearFlagFollowUp, getReminder, getRemindedCoaches, claimReminder, setReminderFollowUp, deleteReminder,
-  addComment, countImportedComments, getCellHistory, getCommentHistory, getAssignments, getWinScores,
+  addComment, getWeekComments, countImportedComments, getCellHistory, getCommentHistory, getAssignments, getWinScores,
 };

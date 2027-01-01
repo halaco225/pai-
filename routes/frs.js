@@ -18,6 +18,7 @@ const access = require('../services/frs-access');
 const fu = require('../services/frs-followups');
 const { loadParsed, settleFollowUps, closeFollowUp, trackerClient } = require('../services/frs-load');
 const { pullWeek, easternDay, weekToPull } = require('../services/frs-pull');
+const workbook = require('../services/frs-workbook');
 
 const UPLOAD_DIR = '/tmp/uploads';
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -347,6 +348,26 @@ router.post('/upload', uploader, wrap(async (req, res) => {
     // A wrong file or an empty template must not load totals or mark the week as loaded.
     if (req.body.kind === 'frs' && !parsed.storeCount) return fail(res, 400, 'No stores found in that file');
     res.json(await loadParsed({ weekStart: week.weekStart, kind: req.body.kind, parsed, fileName: req.file.originalname, loadedBy: req.session.user.username }));
+  } finally {
+    if (req.file) fs.unlink(req.file.path, () => {});
+  }
+}));
+
+// ── The shared Excel workbook for a week that is already loaded: its comments, yellow cells
+// and hand-filled columns. Without confirm=yes it only counts, and saves nothing.
+router.post('/upload/workbook', uploader, wrap(async (req, res) => {
+  try {
+    if (!req.file) return fail(res, 400, 'No file provided');
+    if (path.extname(req.file.originalname).toLowerCase() !== '.xlsx') return fail(res, 400, 'Not an Excel workbook');
+    const week = weekOf(req.body.weekStart);
+    if (!week) return fail(res, 400, 'Not the start of a fiscal week');
+    let sheet;
+    try { sheet = await workbook.readWeek(req.file.path, week); } catch (e) { return fail(res, 400, e.message); }
+    if (!(await db.getValues(week.weekStart)).some(v => v.rowType === 'store')) return fail(res, 400, 'Load the FRS for that week first');
+    res.json(await workbook.mergeWorkbook({
+      week, sheet, roster: require('./auth').USER_ROSTER, fileName: req.file.originalname,
+      by: req.session.user.username, write: req.body.confirm === 'yes',
+    }));
   } finally {
     if (req.file) fs.unlink(req.file.path, () => {});
   }

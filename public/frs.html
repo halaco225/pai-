@@ -766,6 +766,47 @@
   // 'YYYY-MM-DD' -> 'Dec 22', read as UTC so no local zone shifts the day.
   const shortDay = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
+  // The shared Excel workbook: count first, show the counts, then load on a yes.
+  const workbookLines = r => [
+    `${r.commentsAdded} comments ${r.written ? 'added' : 'to add'} (${r.commentsAlready} already here), on ${r.cellsMatched} cells already flagged and ${r.cellsNew} not flagged before`,
+    `${r.highlightsNew} yellow cells with no comment ${r.written ? 'now marked' : 'to mark'} as needing one (${r.highlightsMatched} already flagged)`,
+    `${r.valuesFilled} hand-filled values${r.newColumns.length ? ' in ' + r.newColumns.join(', ') : ''}`,
+    `Numbers: ${r.numbersSame} match, ${r.numbersDiffer} differ (none are changed)`,
+    `Left behind: ${r.notOnStoreRows} notes on total rows, ${r.notInWeek} on cells this week does not have`,
+    `${r.noName} comments have no name in the file; ${r.piOnly} cells P.AI is waiting on were not marked in the workbook`,
+  ];
+  async function uploadWorkbook(input) {
+    const file = input.files[0];
+    const ws = $('upWeek').value;
+    const note = $('uploadNote');
+    if (!file) return;
+    showError('');
+    if (!ws) { input.value = ''; return showError('Pick the week starting date first'); }
+    const send = confirmed => {
+      const fd = new FormData();
+      fd.append('weekStart', ws);
+      if (confirmed) fd.append('confirm', 'yes');
+      fd.append('file', file);
+      return api('/upload/workbook', { method: 'POST', body: fd });
+    };
+    input.disabled = true;
+    try {
+      note.replaceChildren(el('p', null, `Reading ${file.name}…`));
+      const lines = workbookLines(await send(false));
+      note.replaceChildren(...lines.map(t => el('p', null, t)));
+      if (!confirm('Bring this workbook into the week starting ' + shortDay(ws) + '?\n\n' + lines.join('\n'))) return;
+      note.replaceChildren(...workbookLines(await send(true)).map(t => el('p', null, t)));
+      await loadWeeks();
+      await selectWeek(ws);
+    } catch (e) {
+      note.replaceChildren();
+      showError(e.message);
+    } finally {
+      input.disabled = false;
+      input.value = '';
+    }
+  }
+
   async function uploadFile(input) {
     const file = input.files[0];
     if (!file) return;
@@ -971,6 +1012,7 @@
   $('viewOpen').addEventListener('click', () => { view = 'open'; render(); });
   $('viewHistory').addEventListener('click', () => { view = 'history'; render(); loadComments(false); });
   for (const id of ['upFrs', 'upSpeed', 'upHutbot']) $(id).addEventListener('change', e => uploadFile(e.target));
+  $('upWorkbook').addEventListener('change', e => uploadWorkbook(e.target));
   $('pullBtn').addEventListener('click', pullFrs);
   $('colAdd').addEventListener('click', addColumn);
   $('remindBtn').addEventListener('click', remindCoaches);
