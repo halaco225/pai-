@@ -34,6 +34,9 @@
   .aop th[scope=row], .aop th.l, .aop td.l { text-align: left; }
   .aop th[scope=row] { font-weight: 700; }
   .aop td.take { text-align: left; min-width: 220px; max-width: 320px; white-space: normal; color: var(--text-secondary); }
+  .aop tr.coach td { background: var(--surface-2); padding: 0; text-align: left; }
+  .coachbtn { display: block; width: 100%; padding: 12px 14px; background: none; border: 0; color: var(--text-primary, inherit); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+  .coachbtn:hover { color: var(--accent, inherit); }
   .aop .sub { display: block; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
   .sortbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
   th[aria-sort=ascending] .sortbtn::after { content: ' \25B2'; }
@@ -72,6 +75,7 @@
       --text-primary: #000; --text-secondary: #333; --accent: #000; --success: #000; --warning: #000; --danger: #000; }
     body, .main-content { background: #fff !important; color: #000; }
     .sidebar, .no-print, button, select, .page-header p { display: none !important; }
+    .coachbtn { display: block !important; }
     .app-shell { display: block; }
     .main-content { margin: 0 !important; padding: 0 !important; }
     .page-body, .page-header { padding: 0 !important; }
@@ -228,6 +232,7 @@
 
     // Sort state: key is 'gpa' or a metric key; asc flips best-first.
     let sort = null;
+    const openCoaches = new Set(); // area coaches whose stores are showing
     const sortVal = (s, key) => key === 'gpa' ? s.qtd.gpa : s.qtd.values[key];
     const sortedStores = () => {
       if (!sort) return sum.stores;
@@ -260,17 +265,36 @@
       el('th', { scope: 'col' }, 'Bonus on pace'),
       cfg.metrics.map(m => sortTh(m.key, m.label)),
       el('th', { scope: 'col', class: 'l' }, 'What it takes'));
-    const rows = list.map((s, i) => {
+    const coachOf = s => s.areaCoach || 'No area coach';
+    const coaches = [...new Set(list.map(coachOf))];
+    const grouped = !flat && coaches.length > 1;
+    const storeRow = (s, i) => {
       const q = s.qtd, cov = coverageText(q);
       return el('tr', null,
         el('td', { class: 'num' }, flat ? String(i + 1) : (s.rank == null ? '' : String(s.rank))),
         el('th', { scope: 'row' }, el('a', { class: 'lnk', href: '#store/' + s.storeId }, s.storeName || s.storeId),
-          el('span', { class: 'sub' }, s.areaCoach || '')),
+          !grouped && el('span', { class: 'sub' }, s.areaCoach || '')),
         el('td', null, gpaText(q), cov && el('span', { class: 'sub' }, cov)),
         el('td', null, bonusText(q), cov && el('span', { class: 'sub' }, cov)),
         cfg.metrics.map(m => el('td', null, fmt(q.values[m.key], m), gradeChip(q.grades && q.grades[m.key]))),
         el('td', { class: 'take' }, whatItTakes(q, cfg)));
-    });
+    };
+    let rows;
+    if (!grouped) rows = list.map(storeRow);
+    else {
+      // One row per area coach, in area-rank order; its stores drop down under it.
+      const area = c => (sum.areas || []).find(a => a.areaCoach === c) || {};
+      const byRank = (x, y) => (x.rank == null ? 1e9 : x.rank) - (y.rank == null ? 1e9 : y.rank);
+      coaches.sort((x, y) => byRank(area(x), area(y)) || x.localeCompare(y));
+      rows = coaches.flatMap(c => {
+        const mine = list.filter(s => coachOf(s) === c).sort(byRank), a = area(c), isOpen = openCoaches.has(c);
+        const head = el('tr', { class: 'coach' }, el('td', { colSpan: 5 + cfg.metrics.length },
+          el('button', { type: 'button', class: 'coachbtn', 'aria-expanded': String(isOpen),
+            onclick: () => { isOpen ? openCoaches.delete(c) : openCoaches.add(c); draw(); } },
+            `${isOpen ? '▾' : '▸'} ${c} · ${mine.length} ${mine.length === 1 ? 'store' : 'stores'} · GPA ${a.gpa == null ? WAIT : gpa2(a.gpa)}${a.rank == null ? '' : ` · area rank ${a.rank}`}`)));
+        return isOpen ? [head, ...mine.map(storeRow)] : [head];
+      });
+    }
     return el('table', { class: 'aop' },
       el('caption', { class: 'sr-only' }, 'Stores ranked by quarter-to-date GPA'),
       el('thead', null, head), el('tbody', null, rows));
