@@ -419,6 +419,20 @@
       row([m.label, fmt(st.ptd.values[m.key], m) + (mv ? (mv.up ? ' \u25B2' : ' \u25BC') : '') + (m.key === 'otd' && st.ptd.values.otdPreview ? ' (preview)' : ''), g == null ? '' : g + ' of 5',
         goal == null ? 'not set' : fmt(goal, m), paceText(st.ptd.pace && st.ptd.pace[m.key], goal, m), fmt(st.qtd.values[m.key], m)], false, true);
     }
+    // Each week of the period, then each period of the quarter, as on the page's metric cards.
+    const trend = (title, items, label) => {
+      if (!items.length) return;
+      const tc = [0, ...items.map((_, i) => 300 + i * Math.floor((W - 2 * PAD - 300) / items.length))];
+      const cell = (it, m) => { const v = it.values && it.values[m.key], g = it.grades && it.grades[m.key]; return v == null ? '' : fmt(v, m) + (g == null ? '' : ` (${g} of 5)`); };
+      lines.push({ h: 30 });
+      text(title, 26, true, '#000', 4);
+      lines.push({ cells: ['Metric', ...items.map(label)], cols: tc, font: F(22, true), h: 44, rule: true });
+      for (const m of cfg.metrics) lines.push({ cells: [m.label, ...items.map(it => cell(it, m))], cols: tc, font: F(22), h: 44, rule: true });
+    };
+    const wks = (st.weeks || []).filter(w => w.period === st.period && cfg.metrics.some(m => w.values[m.key] != null));
+    trend(`Week by week, period ${st.period}`, wks, w => 'Week ' + w.week);
+    if (wks.length && cfg.metrics.some(m => m.key === 'otd' || m.key === 'win')) lines.push({ h: 8 }), text('OTD and WIN are period to date as of each week.', 18, false, '#666');
+    trend('Period by period, this quarter', hasHistory(st) ? st.history : [], h => 'Period ' + h.period);
     const focus = cfg.metrics.filter(m => { const g = st.goals && st.goals[m.key] && st.goals[m.key][st.period]; return g && g.focus && g.tactics; });
     if (focus.length) {
       lines.push({ h: 30 });
@@ -436,7 +450,8 @@
       if (l.t) { x.font = l.font; x.fillStyle = l.color; x.fillText(l.t, PAD, y); }
       if (l.cells) {
         x.font = l.font; x.fillStyle = '#000';
-        l.cells.forEach((t, i) => x.fillText(String(t), PAD + cols[i], y + 10, (cols[i + 1] || W - 2 * PAD) - cols[i] - 12));
+        const cs = l.cols || cols;
+        l.cells.forEach((t, i) => x.fillText(String(t), PAD + cs[i], y + 10, (cs[i + 1] || W - 2 * PAD) - cs[i] - 12));
         if (l.rule) { x.fillStyle = '#bbb'; x.fillRect(PAD, y + l.h - 1, W - 2 * PAD, 1); }
       }
       y += l.h;

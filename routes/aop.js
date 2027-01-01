@@ -62,7 +62,7 @@ router.get('/summary', wrap(async (req, res) => {
 
   const stores = ids.filter(id => built[id]).map(id => ({
     storeId: id, storeName: a[id].store_name || null, areaCoach: a[id].area_coach || null,
-    qtd: built[id].qtd, ptd: built[id].ptd, history: built[id].history, goals: built[id].goals, rank: null,
+    qtd: built[id].qtd, ptd: built[id].ptd, history: built[id].history, weeks: built[id].weeks, goals: built[id].goals, rank: null,
   }));
   // Rank inside each area, over this user's stores only.
   const byArea = new Map();
