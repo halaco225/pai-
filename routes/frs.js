@@ -363,7 +363,9 @@ router.post('/upload/workbook', uploader, wrap(async (req, res) => {
     if (!week) return fail(res, 400, 'Not the start of a fiscal week');
     let sheet;
     try { sheet = await workbook.readWeek(req.file.path, week); } catch (e) { return fail(res, 400, e.message); }
-    if (!(await db.getValues(week.weekStart)).some(v => v.rowType === 'store')) return fail(res, 400, 'Load the FRS for that week first');
+    // An FRS must be there: on a week with only speed or Hut Bot, every FRS column would count as a blank to fill.
+    const loaded = (await db.getWeeks()).find(w => w.weekStart === week.weekStart);
+    if (!loaded || !loaded.loads.some(l => l.kind === 'frs' || l.kind === 'import')) return fail(res, 400, 'Load the FRS for that week first');
     res.json(await workbook.mergeWorkbook({
       week, sheet, roster: require('./auth').USER_ROSTER, fileName: req.file.originalname,
       by: req.session.user.username, write: req.body.confirm === 'yes',

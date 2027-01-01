@@ -37,7 +37,8 @@ test('a count-only run saves nothing', async () => {
 
 test('comments land on the cell with their author and time, and a nameless one is labelled', async () => {
   const r = await run(sheetOf([], [{ storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Over ordered'), note('Fixed', 'Coach A')] }]));
-  expect(db.insertFlag).toHaveBeenCalledWith({ weekStart: '2026-12-22', storeId: '000001', metricKey: 'cos_var_pct', origin: 'manual', status: 'answered', by: 'boss' });
+  expect(db.insertFlag).toHaveBeenCalledWith({ weekStart: '2026-12-22', storeId: '000001', metricKey: 'cos_var_pct', origin: 'manual', status: 'waiting', by: 'boss' });
+  expect(db.setFlagStatus).toHaveBeenCalledWith('new-cos_var_pct', 'answered', 'boss');
   expect(db.addComment).toHaveBeenCalledWith({ flagId: 'new-cos_var_pct', author: null, authorName: 'FRS workbook', body: 'Over ordered', writtenAt: '2026-12-29T15:00:00.00', imported: true });
   expect(db.addComment).toHaveBeenCalledWith(expect.objectContaining({ author: 'coacha', authorName: 'Coach A', body: 'Fixed' }));
   expect(r).toMatchObject({ written: true, commentsAdded: 2, noName: 1 });
@@ -61,10 +62,20 @@ test('a flag P.AI already raised is answered, not duplicated; a closed one stays
 
 test('a second run adds nothing, and a repeated body is counted, not collapsed', async () => {
   db.getFlags.mockResolvedValue([{ id: 'f1', storeId: '000001', metricKey: 'cos_var_pct', status: 'answered', origin: 'manual' }]);
-  db.getWeekComments.mockResolvedValue([{ flagId: 'f1', body: 'Termed' }]);
+  db.getWeekComments.mockResolvedValue([{ flagId: 'f1', body: 'Termed\n' }]); // as the one-off import stored it
   const r = await run(sheetOf([], [{ storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Termed'), note(' Termed ')] }]));
   expect(r).toMatchObject({ commentsAdded: 1, commentsAlready: 1 });
   expect(db.addComment).toHaveBeenCalledTimes(1);
+});
+
+test('a run that stopped after the comments but before the status is finished by the next one', async () => {
+  db.getFlags.mockResolvedValue([{ id: 'f1', storeId: '000001', metricKey: 'cos_var_pct', status: 'waiting', origin: 'manual' }]);
+  db.getWeekComments.mockResolvedValue([{ flagId: 'f1', body: 'Why' }]);
+  db.insertFlag.mockResolvedValue({ id: 'f1', status: 'waiting', storeId: '000001' });
+  const r = await run(sheetOf([], [{ storeId: '000001', metricKey: 'cos_var_pct', comments: [note('Why')] }]));
+  expect(r).toMatchObject({ commentsAdded: 0, commentsAlready: 1 });
+  expect(db.addComment).not.toHaveBeenCalled();
+  expect(db.setFlagStatus).toHaveBeenCalledWith('f1', 'answered', 'boss');
 });
 
 test('a yellow cell with no comment becomes a hand-made waiting flag; one already flagged is left alone', async () => {
@@ -107,6 +118,18 @@ describe('POST /api/frs/upload/workbook', () => {
     for (const [k, v] of Object.entries(fields)) r.field(k, v);
     return r.attach('file', Buffer.from('x'), 'wb.xlsx');
   };
+
+  beforeEach(() => db.getWeeks.mockResolvedValue([{ weekStart: '2026-12-22', loads: [{ kind: 'frs' }] }]));
+
+  test('a week with no FRS loaded is refused, even if speed is there', async () => {
+    mockUser = admin;
+    db.getWeeks.mockResolvedValue([{ weekStart: '2026-12-22', loads: [{ kind: 'speed' }] }]);
+    const spy = jest.spyOn(workbook, 'readWeek').mockResolvedValue(sheetOf([], []));
+    const res = await post({ weekStart: '2026-12-22', confirm: 'yes' });
+    expect(res.body.error).toBe('Load the FRS for that week first');
+    expect(db.saveWeekLoad).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
 
   test('a coach is refused', async () => {
     mockUser = { username: 'coacha', name: 'Coach A', role: 'area_coach', scope: { type: 'area_coach', ac_name: 'Coach A' } };

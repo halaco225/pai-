@@ -8,6 +8,7 @@ const { loadWorkbook, readSheet, weekFromSheetName, matchAuthor } = require('../
 
 const NO_NAME = 'FRS workbook'; // Excel kept no name for a guest of the shared file
 const cell = (storeId, metricKey) => `${storeId}|${metricKey}`;
+const tidy = s => String(s || '').trim().slice(0, 4000);
 const close = (a, b) => Math.abs(a - b) <= 0.005 + Math.abs(b) * 0.0005;
 
 // The tab for this week ('p13w4'), read the way the one-off import reads it.
@@ -48,7 +49,8 @@ async function mergeWorkbook({ week, sheet, roster, fileName, by, write }) {
   const hadAt = new Map(); // flag id -> body -> how many the week already holds
   for (const c of had) {
     const m = hadAt.get(c.flagId) || hadAt.set(c.flagId, new Map()).get(c.flagId);
-    m.set(c.body, (m.get(c.body) || 0) + 1);
+    const b = tidy(c.body); // the one-off import stored bodies untrimmed
+    m.set(b, (m.get(b) || 0) + 1);
   }
   const todo = [], inSheet = new Set();
   const n = { commentsAdded: 0, commentsAlready: 0, noName: 0, cellsMatched: 0, cellsNew: 0, highlightsNew: 0, highlightsMatched: 0, notInWeek: 0 };
@@ -60,7 +62,7 @@ async function mergeWorkbook({ week, sheet, roster, fileName, by, write }) {
     const seen = new Map(ex ? hadAt.get(ex.id) : null);
     const fresh = [];
     for (const c of f.comments) {
-      const body = String(c.body || '').trim().slice(0, 4000);
+      const body = tidy(c.body);
       if (!body) continue;
       if (seen.get(body) > 0) { seen.set(body, seen.get(body) - 1); n.commentsAlready++; continue; }
       fresh.push({ ...c, body });
@@ -68,19 +70,22 @@ async function mergeWorkbook({ week, sheet, roster, fileName, by, write }) {
     }
     n.commentsAdded += fresh.length;
     if (f.comments.length) n[ex ? 'cellsMatched' : 'cellsNew']++; else n[ex ? 'highlightsMatched' : 'highlightsNew']++;
-    if (fresh.length || !ex) todo.push({ f, fresh });
+    // A waiting flag that already has this sheet's comments is a run that stopped half-way: finish it.
+    const stuck = !!ex && ex.status === 'waiting' && f.comments.length > 0;
+    if (fresh.length || !ex || stuck) todo.push({ f, fresh, stuck });
   }
   const piOnly = flags.filter(f => f.status === 'waiting' && !inSheet.has(cell(f.storeId, f.metricKey))).length;
 
   if (write) {
     for (const u of newColumns) await db.ensureMetric(u.key, u.header, u.block);
     if (fill.length) await db.upsertValues(ws, fill);
-    for (const { f, fresh } of todo) {
+    for (const { f, fresh, stuck } of todo) {
       // Made by hand, not 'auto': a reload removes an auto flag that no rule backs.
-      const flag = await db.insertFlag({ weekStart: ws, storeId: f.storeId, metricKey: f.metricKey, origin: 'manual', status: fresh.length ? 'answered' : 'waiting', by });
-      if (!fresh.length) continue;
+      // Born waiting and answered only after its comments are in, so a stop half-way is picked up next run.
+      const flag = await db.insertFlag({ weekStart: ws, storeId: f.storeId, metricKey: f.metricKey, origin: 'manual', status: 'waiting', by });
+      if (!fresh.length && !stuck) continue;
       for (const c of fresh) {
-        await db.addComment({ flagId: flag.id, author: matchAuthor(c.authorName, roster), authorName: c.authorName || NO_NAME, body: c.body, writtenAt: c.writtenAt, imported: true });
+        await db.addComment({ flagId: flag.id, author: matchAuthor(c.authorName, roster), authorName: String(c.authorName || NO_NAME).slice(0, 100), body: c.body, writtenAt: c.writtenAt, imported: true });
       }
       const next = nextStatus(flag.status === 'cleared' ? nextStatus('cleared', 'reopen') : flag.status, 'comment');
       if (next !== flag.status) await db.setFlagStatus(flag.id, next, by);
