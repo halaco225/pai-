@@ -53,6 +53,7 @@
   .card h2 { font-size: 17px; margin: 0 0 8px; padding-bottom: 8px; border-bottom: 2px solid var(--accent); }
   .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 4px 0; color: var(--text-secondary); }
   .kv span:last-child { color: var(--text-primary); text-align: right; font-variant-numeric: tabular-nums; }
+  .kv.wk { padding: 1px 0 1px 14px; font-size: 14px; }
   .flag { font-size: 13px; color: var(--warning); }
   .behind { color: var(--danger); }
   .on { color: var(--success); }
@@ -467,12 +468,16 @@
       el('h2', null, m.label),
       el('div', { class: 'kv' }, el('span', null, 'Period to date'),
         el('span', null, fmt(pv, m), st.ptd.prev && trendEl(pv, st.ptd.prev.values[m.key], m), gradeChip(st.ptd.grades && st.ptd.grades[m.key]))),
+      // Each week so far under the period, each period so far under the quarter, so the trend is readable.
+      weeks.filter(w => w.values[m.key] != null).map(w => el('div', { class: 'kv wk' },
+        el('span', null, `Week ${w.week}${(m.key === 'win' && w.values.winPtd) || (m.key === 'otd' && w.values.otdPreview) ? ', period to date' : ''}`),
+        el('span', null, fmt(w.values[m.key], m), gradeChip(w.grades && w.grades[m.key])))),
       el('div', { class: 'kv' }, el('span', null, 'Quarter to date'), el('span', null, fmt(st.qtd.values[m.key], m))),
+      hasHistory(st) && st.history.map(h => el('div', { class: 'kv wk' }, el('span', null, 'Period ' + h.period),
+        el('span', null, fmt(h.values && h.values[m.key], m), gradeChip(h.grades && h.grades[m.key])))),
       el('div', { class: 'kv' }, el('span', null, 'Goal this period'), el('span', null, goal == null ? 'not set' : fmt(goal, m))),
       el('div', { class: 'kv' }, el('span', null, 'Pace'), paceEl),
       trendSvg(tv, goal, `${m.label} by week this period, goal shown as a dashed line`),
-      el('div', { class: 'kv' }, el('span', null, last ? `Week ${last.week}${toDate ? ', period to date' : ' alone'}` : 'This week alone'),
-        el('span', null, last ? fmt(last.values[m.key], m) : WAIT, last && gradeChip(last.grades && last.grades[m.key]))),
       el('div', { class: 'kv' }, el('span', null, 'Data as of'),
         el('span', null, st.fresh && st.fresh[m.key] ? (st.freshKind && st.freshKind[m.key] === 'pulled' ? 'Pulled ' : 'Week of ') + day(st.fresh[m.key]) : WAIT)),
       flags.map(f => el('div', { class: 'flag' }, f)));
