@@ -293,7 +293,11 @@ describe('tidyColumns', () => {
     // Flags move by key, so comments and follow-ups stay attached; nothing deletes a flag or a comment.
     expect(csql().some(s => s.includes('UPDATE frs_flags f SET metric_key = $2'))).toBe(true);
     expect(csql().some(s => /DELETE FROM frs_(flags|comments)/.test(s))).toBe(false);
-    expect(cq.mock.calls.find(c => c[0].includes("SET input_type = 'number'"))[1]).toEqual([['x_top_handbook_pending', 'x_top_i_9_pending', 'x_bottom_deposits_in_transit']]);
+    // Flags move first; then a number goes only if no flag is still on its cell.
+    const at = t => csql().findIndex(x => x.includes(t));
+    expect(at('UPDATE frs_flags f SET metric_key')).toBeLessThan(at('DELETE FROM frs_values v WHERE v.metric_key = $1 AND NOT EXISTS'));
+    expect(csql().filter(x => x.startsWith('DELETE FROM frs_values')).every(x => x.includes('f.store_id = v.store_id'))).toBe(true);
+    expect(cq.mock.calls.find(c => c[0].includes("THEN 'text' ELSE 'number' END"))[1]).toEqual([['x_top_handbook_pending', 'x_top_i_9_pending', 'x_bottom_deposits_in_transit']]);
     expect(csql()[csql().length - 1]).toBe('COMMIT');
   });
 

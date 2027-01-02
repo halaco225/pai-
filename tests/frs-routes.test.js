@@ -513,7 +513,7 @@ describe('reading', () => {
     db.getWinScores.mockResolvedValue({ '000001': 82.5 });
     const res = await request(app).get(`/api/frs/week/${WEEK}`);
     expect(db.getWinScores).toHaveBeenCalledWith('2026-12-21');
-    expect(res.body.rows[0].cells.win_score).toEqual({ num: 82.5, text: null });
+    expect(res.body.rows[0].cells.win_score).toEqual({ num: 82.5, text: null, fromSmg: true });
   });
 
   test('GET /week for a day that is not a week start -> 400', async () => {

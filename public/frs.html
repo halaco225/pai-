@@ -638,8 +638,8 @@
     const shown = fmtCell(cell);
     const f = flagOf(panel.storeId, key);
     const status = f ? f.status : null;
-    // Win Score is read from SMG, not the FRS, so there is no FRS cell to flag or comment on.
-    const isFrsCell = !!cell && key !== 'win_score';
+    // A Win Score filled in from SMG is not a saved cell, so there is nothing to flag or comment on; a saved one is.
+    const isFrsCell = !!cell && !cell.fromSmg;
     const hasValue = !!cell && (cell.num != null || cell.text != null);
     const history = panel.history || [];
     const thisWeek = history.find(h => h.weekStart === shownWeek());

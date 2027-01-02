@@ -476,6 +476,9 @@ const TIDY_KEEP = ['x_top_handbook_pending', 'x_top_i_9_pending', 'x_bottom_depo
 const TIDY_DROP = ['x_top_schedule_checker']; // the Labor page has it
 const FILLED = '(b.num IS NOT NULL OR b.txt IS NOT NULL)';
 const TWIN_VALUE = `SELECT 1 FROM frs_values b WHERE b.week_start = x.week_start AND b.row_key = x.row_key AND b.metric_key = $2 AND ${FILLED}`;
+// A flag on this very cell: its number must stay, or the cell can no longer be opened or answered.
+const CELL_FLAG = `SELECT 1 FROM frs_flags f WHERE f.metric_key = v.metric_key AND f.week_start = v.week_start AND f.store_id = v.store_id`;
+const LEFT = `SELECT 1 FROM frs_values v WHERE v.metric_key = $1 UNION ALL SELECT 1 FROM frs_flags f WHERE f.metric_key = $1`;
 const TWIN_FLAG = `SELECT 1 FROM frs_flags t WHERE t.week_start = f.week_start AND t.store_id = f.store_id AND t.metric_key = $2`;
 
 async function tidyColumns(write) {
@@ -505,23 +508,30 @@ async function tidyColumns(write) {
          FROM frs_values x WHERE x.metric_key = $1
          ON CONFLICT (week_start, row_key, metric_key) DO UPDATE SET num = EXCLUDED.num, txt = EXCLUDED.txt, source = EXCLUDED.source
          WHERE frs_values.num IS NULL AND frs_values.txt IS NULL`, [m.from, m.to, !!m.scale]);
-      await c.query(`DELETE FROM frs_values WHERE metric_key = $1`, [m.from]);
       // The flag keeps its id, so its comments and follow-up go with it.
       await c.query(`UPDATE frs_flags f SET metric_key = $2, updated_at = NOW() WHERE f.metric_key = $1 AND NOT EXISTS (${TWIN_FLAG})`, a);
+      // After the flags have moved: a flag that could not move keeps its number, so its cell still opens.
+      await c.query(`DELETE FROM frs_values v WHERE v.metric_key = $1 AND NOT EXISTS (${CELL_FLAG})`, [m.from]);
       await c.query(`UPDATE frs_metrics SET label = $2 WHERE metric_key = $1`, [m.to, m.label]);
-      // A flag that could not move keeps its old column listed, so it is not orphaned.
-      await c.query(`DELETE FROM frs_metrics WHERE metric_key = $1 AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = $1)`, [m.from]);
+      // The old column goes only once nothing is left in it.
+      await c.query(`DELETE FROM frs_metrics WHERE metric_key = $1 AND NOT EXISTS (${LEFT})`, [m.from]);
     }
     const madeFillIn = await n(`SELECT COUNT(*)::int AS n FROM frs_metrics WHERE metric_key = ANY($1) AND input_type IS NULL`, [TIDY_KEEP]);
-    const dropValues = await n(`SELECT COUNT(*)::int AS n FROM frs_values WHERE metric_key = ANY($1)`, [TIDY_DROP]);
+    const dropValues = await n(`SELECT COUNT(*)::int AS n FROM frs_values v WHERE v.metric_key = ANY($1) AND NOT EXISTS (${CELL_FLAG})`, [TIDY_DROP]);
     const dropFlags = await n(`SELECT COUNT(*)::int AS n FROM frs_flags WHERE metric_key = ANY($1)`, [TIDY_DROP]);
     if (write) {
-      await c.query(`UPDATE frs_metrics SET input_type = 'number', fiscal_year = NULL, period = NULL WHERE metric_key = ANY($1) AND input_type IS NULL`, [TIDY_KEEP]);
+      // A column that holds any text becomes a text box, so nothing typed there is hidden or lost.
+      await c.query(
+        `UPDATE frs_metrics m SET fiscal_year = NULL, period = NULL,
+           input_type = CASE WHEN EXISTS (SELECT 1 FROM frs_values v WHERE v.metric_key = m.metric_key AND v.txt IS NOT NULL) THEN 'text' ELSE 'number' END
+         WHERE m.metric_key = ANY($1) AND m.input_type IS NULL`, [TIDY_KEEP]);
       // A flagged cell keeps its number and its column: a comment must not lose what it was about.
       await c.query(
-        `DELETE FROM frs_values v WHERE v.metric_key = ANY($1) AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = v.metric_key)`, [TIDY_DROP]);
+        `DELETE FROM frs_values v WHERE v.metric_key = ANY($1) AND NOT EXISTS (${CELL_FLAG})`, [TIDY_DROP]);
       await c.query(
-        `DELETE FROM frs_metrics m WHERE m.metric_key = ANY($1) AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = m.metric_key)`, [TIDY_DROP]);
+        `DELETE FROM frs_metrics m WHERE m.metric_key = ANY($1)
+           AND NOT EXISTS (SELECT 1 FROM frs_values v WHERE v.metric_key = m.metric_key)
+           AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = m.metric_key)`, [TIDY_DROP]);
     }
     await c.query(write ? 'COMMIT' : 'ROLLBACK');
     return { written: !!write, merged, madeFillIn, dropValues, dropFlags };

@@ -120,7 +120,7 @@ router.get('/week/:weekStart', wrap(async (req, res) => {
   // A score saved for this week wins; the SMG pull only fills the gaps.
   for (const r of rows) {
     const have = r.cells.win_score;
-    if (r.rowType === 'store' && wins[r.storeId] != null && !(have && have.num != null)) r.cells.win_score = { num: wins[r.storeId], text: null };
+    if (r.rowType === 'store' && wins[r.storeId] != null && !(have && have.num != null)) r.cells.win_score = { num: wins[r.storeId], text: null, fromSmg: true };
   }
   const reviewer = access.canUpload(user);
   res.json({
