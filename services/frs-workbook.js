@@ -6,6 +6,7 @@ const { nextStatus } = require('./frs-flags');
 const { settleFollowUps } = require('./frs-load');
 const { loadWorkbook, readSheet, weekFromSheetName, matchAuthor } = require('../scripts/import-frs-workbooks');
 
+const { PERCENT_KEYS, asPercent } = require('./frs-metrics');
 const NO_NAME = 'FRS workbook'; // Excel kept no name for a guest of the shared file
 const cell = (storeId, metricKey) => `${storeId}|${metricKey}`;
 const tidy = s => String(s || '').trim().slice(0, 4000);
@@ -31,10 +32,12 @@ async function mergeWorkbook({ week, sheet, roster, fileName, by, write }) {
   const order = new Map([...liveCell.values()].map(v => [v.storeId, v.rowOrder]));
 
   // Numbers: compare what both hold, keep the workbook's only where the week has none.
-  const junk = new Set(sheet.parsed.unknownHeaders.filter(u => /^[\d.\s]+$/.test(u.header)).map(u => u.key)); // a stray number in a header row
+  // Left out: a stray number in a header row, and Schedule Checker (the Labor page has it).
+  const junk = new Set(sheet.parsed.unknownHeaders.filter(u => /^[\d.\s]+$/.test(u.header) || u.key === 'x_top_schedule_checker').map(u => u.key));
   const fill = [], differBy = {};
   let same = 0, differ = 0;
-  for (const v of sheet.parsed.values) {
+  for (const raw of sheet.parsed.values) {
+    const v = PERCENT_KEYS.includes(raw.metricKey) ? { ...raw, num: asPercent(raw.num) } : raw;
     if (v.rowType !== 'store' || junk.has(v.metricKey) || !order.has(v.storeId)) continue;
     const l = liveCell.get(cell(v.storeId, v.metricKey));
     if (!l || (l.num == null && l.text == null)) fill.push({ ...v, rowKey: v.storeId, rowOrder: order.get(v.storeId), source: 'workbook' });

@@ -199,3 +199,43 @@ describe('green means closed', () => {
     expect(db.setFlagStatus).toHaveBeenCalledWith('f1', 'closed', 'boss');
   });
 });
+
+test('WIN and HutBot fractions are stored as whole percents, and Schedule Checker is left out', async () => {
+  const r = await run(sheetOf([
+    sv('000001', 'win_score', 0.52), sv('000001', 'hutbot_on_time_pct', 1), sv('000001', 'x_top_schedule_checker', 300),
+  ], [], [{ key: 'x_top_schedule_checker', header: 'Schedule Checker', block: 'top' }]));
+  expect(r).toMatchObject({ valuesFilled: 2, newColumns: [] });
+  expect(db.upsertValues.mock.calls[0][1].map(v => [v.metricKey, v.num])).toEqual([['win_score', 52], ['hutbot_on_time_pct', 100]]);
+});
+
+describe('POST /api/frs/tidy-columns and the stored Win Score', () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/frs', require('../routes/frs'));
+  const rdo = { username: 'boss', name: 'Region X', role: 'rdo', scope: { type: 'rdo', rc_name: 'Region X', area_coaches: ['Coach A'] } };
+
+  test('only an admin may tidy; without confirm it only counts', async () => {
+    mockUser = rdo;
+    expect((await request(app).post('/api/frs/tidy-columns').send({ confirm: 'yes' })).status).toBe(403);
+    expect(db.tidyColumns).not.toHaveBeenCalled();
+    mockUser = { ...rdo, admin: true };
+    db.tidyColumns.mockResolvedValue({ written: false, merged: [] });
+    await request(app).post('/api/frs/tidy-columns').send({});
+    expect(db.tidyColumns).toHaveBeenLastCalledWith(false);
+    await request(app).post('/api/frs/tidy-columns').send({ confirm: 'yes' });
+    expect(db.tidyColumns).toHaveBeenLastCalledWith(true);
+  });
+
+  test('a Win Score saved for the week is shown; the SMG pull only fills a gap', async () => {
+    mockUser = { ...rdo, admin: true };
+    db.getAssignments.mockResolvedValue({
+      '000001': { store_id: '000001', store_name: 'One', area_coach: 'Coach A', region_coach: 'Region X' },
+      '000002': { store_id: '000002', store_name: 'Two', area_coach: 'Coach A', region_coach: 'Region X' },
+    });
+    db.getValues.mockResolvedValue([sv('000001', 'win_score', 52), sv('000002', 'rgm_hours', 40)]);
+    db.getMetrics.mockResolvedValue([]);
+    db.getWinScores.mockResolvedValue({ '000001': 80, '000002': 61 });
+    const res = await request(app).get('/api/frs/week/2026-12-22');
+    expect(res.body.rows.map(r => r.cells.win_score.num)).toEqual([52, 61]);
+  });
+});

@@ -34,3 +34,13 @@ test('keys are unique and ten have thresholds', () => {
   expect(new Set(METRICS.map(m => m.key)).size).toBe(METRICS.length);
   expect(METRICS.filter(m => m.threshold !== null)).toHaveLength(10);
 });
+
+test('the workbook PTD headers land in P.AI\'s own columns, and fractions become whole percents', () => {
+  const { metricKeyForHeader, asPercent } = require('../services/frs-metrics');
+  expect(metricKeyForHeader('bottom', 'OTD PTD').key).toBe('otd');
+  expect(metricKeyForHeader('bottom', 'Prod Time PTD').key).toBe('avg_prod_time');
+  expect(metricKeyForHeader('bottom', 'WIN PTD').key).toBe('win_score');
+  expect(metricKeyForHeader('bottom', 'HutBot PTD').key).toBe('hutbot_on_time_pct');
+  expect(metricKeyForHeader('top', 'WIN PTD').known).toBe(false);
+  expect([asPercent(0.33), asPercent(1), asPercent(52), asPercent(null)]).toEqual([33, 100, 52, null]);
+});

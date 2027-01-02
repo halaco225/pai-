@@ -463,8 +463,78 @@ async function getWinScores(weekEnd) {
   return out;
 }
 
+// ── One-time tidy of the columns the shared workbook brought in. Counts first; with
+// write it changes data, all in one transaction. Safe to run again: a second run finds nothing.
+// scale: the workbook held these as fractions of 1, P.AI holds whole percents.
+const TIDY_MERGE = [
+  { from: 'x_bottom_otd_ptd', to: 'otd', label: 'OTD PTD' },
+  { from: 'x_bottom_prod_time_ptd', to: 'avg_prod_time', label: 'Prod Time PTD' },
+  { from: 'x_bottom_win_ptd', to: 'win_score', label: 'WIN PTD', scale: true },
+  { from: 'x_bottom_hutbot_ptd', to: 'hutbot_on_time_pct', label: 'HutBot PTD', scale: true },
+];
+const TIDY_KEEP = ['x_top_handbook_pending', 'x_top_i_9_pending', 'x_bottom_deposits_in_transit']; // become fill-in columns
+const TIDY_DROP = ['x_top_schedule_checker']; // the Labor page has it
+const FILLED = '(b.num IS NOT NULL OR b.txt IS NOT NULL)';
+const TWIN_VALUE = `SELECT 1 FROM frs_values b WHERE b.week_start = x.week_start AND b.row_key = x.row_key AND b.metric_key = $2 AND ${FILLED}`;
+const TWIN_FLAG = `SELECT 1 FROM frs_flags t WHERE t.week_start = f.week_start AND t.store_id = f.store_id AND t.metric_key = $2`;
+
+async function tidyColumns(write) {
+  const p = getPool();
+  if (!p) return null;
+  const c = await p.connect();
+  const n = async (sql, args) => (await c.query(sql, args)).rows[0].n;
+  try {
+    await c.query('BEGIN');
+    const merged = [];
+    for (const m of TIDY_MERGE) {
+      const a = [m.from, m.to];
+      const r = {
+        from: m.from, to: m.to, label: m.label,
+        valuesMoved: await n(`SELECT COUNT(*)::int AS n FROM frs_values x WHERE x.metric_key = $1 AND NOT EXISTS (${TWIN_VALUE})`, a),
+        valuesKept: await n(`SELECT COUNT(*)::int AS n FROM frs_values x WHERE x.metric_key = $1 AND EXISTS (${TWIN_VALUE})`, a),
+        flagsMoved: await n(`SELECT COUNT(*)::int AS n FROM frs_flags f WHERE f.metric_key = $1 AND NOT EXISTS (${TWIN_FLAG})`, a),
+        flagsLeft: await n(`SELECT COUNT(*)::int AS n FROM frs_flags f WHERE f.metric_key = $1 AND EXISTS (${TWIN_FLAG})`, a),
+      };
+      merged.push(r);
+      if (!write) continue;
+      // P.AI's own number stays where it has one; an empty cell takes the workbook's.
+      await c.query(
+        `INSERT INTO frs_values (week_start, row_type, row_key, store_id, row_order, metric_key, num, txt, source)
+         SELECT x.week_start, x.row_type, x.row_key, x.store_id, x.row_order, $2,
+                CASE WHEN $3::boolean AND ABS(x.num) <= 1.5 THEN x.num * 100 ELSE x.num END, x.txt, x.source
+         FROM frs_values x WHERE x.metric_key = $1
+         ON CONFLICT (week_start, row_key, metric_key) DO UPDATE SET num = EXCLUDED.num, txt = EXCLUDED.txt, source = EXCLUDED.source
+         WHERE frs_values.num IS NULL AND frs_values.txt IS NULL`, [m.from, m.to, !!m.scale]);
+      await c.query(`DELETE FROM frs_values WHERE metric_key = $1`, [m.from]);
+      // The flag keeps its id, so its comments and follow-up go with it.
+      await c.query(`UPDATE frs_flags f SET metric_key = $2, updated_at = NOW() WHERE f.metric_key = $1 AND NOT EXISTS (${TWIN_FLAG})`, a);
+      await c.query(`UPDATE frs_metrics SET label = $2 WHERE metric_key = $1`, [m.to, m.label]);
+      // A flag that could not move keeps its old column listed, so it is not orphaned.
+      await c.query(`DELETE FROM frs_metrics WHERE metric_key = $1 AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = $1)`, [m.from]);
+    }
+    const madeFillIn = await n(`SELECT COUNT(*)::int AS n FROM frs_metrics WHERE metric_key = ANY($1) AND input_type IS NULL`, [TIDY_KEEP]);
+    const dropValues = await n(`SELECT COUNT(*)::int AS n FROM frs_values WHERE metric_key = ANY($1)`, [TIDY_DROP]);
+    const dropFlags = await n(`SELECT COUNT(*)::int AS n FROM frs_flags WHERE metric_key = ANY($1)`, [TIDY_DROP]);
+    if (write) {
+      await c.query(`UPDATE frs_metrics SET input_type = 'number', fiscal_year = NULL, period = NULL WHERE metric_key = ANY($1) AND input_type IS NULL`, [TIDY_KEEP]);
+      // A flagged cell keeps its number and its column: a comment must not lose what it was about.
+      await c.query(
+        `DELETE FROM frs_values v WHERE v.metric_key = ANY($1) AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = v.metric_key)`, [TIDY_DROP]);
+      await c.query(
+        `DELETE FROM frs_metrics m WHERE m.metric_key = ANY($1) AND NOT EXISTS (SELECT 1 FROM frs_flags f WHERE f.metric_key = m.metric_key)`, [TIDY_DROP]);
+    }
+    await c.query(write ? 'COMMIT' : 'ROLLBACK');
+    return { written: !!write, merged, madeFillIn, dropValues, dropFlags };
+  } catch (e) {
+    await c.query('ROLLBACK');
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
 module.exports = {
-  initFrsDB, saveWeekLoad, savePullAttempt, lastPullAttempt, upsertValues, getWeeks, getValues,
+  tidyColumns, initFrsDB, saveWeekLoad, savePullAttempt, lastPullAttempt, upsertValues, getWeeks, getValues,
   getMetrics, getMetric, updateThreshold, addPeriodColumn, ensureMetric,
   getFlags, getFlag, getOpenFlags, insertFlag, deleteFlags, setFlagStatus,
   setFlagFollowUp, clearFlagFollowUp, getReminder, getRemindedCoaches, claimReminder, setReminderFollowUp, deleteReminder,

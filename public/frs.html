@@ -185,6 +185,7 @@
       <details class="frs-admin" id="thrBox" hidden>
         <summary>Thresholds</summary>
         <div id="thrBody"></div>
+        <div class="frs-field"><button class="btn btn-secondary" id="tidyBtn" type="button">Tidy workbook columns…</button></div>
       </details>
       <details class="frs-admin" id="colBox" hidden>
         <summary>Add column</summary>
@@ -439,7 +440,7 @@
     const present = new Set();
     for (const r of data.rows) for (const k of Object.keys(r.cells)) present.add(k);
     const known = new Set(data.metrics.map(m => m.metricKey));
-    const shows = m => !m.metricKey.startsWith('x_') || present.has(m.metricKey);
+    const shows = m => !m.metricKey.startsWith('x_') || present.has(m.metricKey) || !!m.inputType; // a fill-in column draws even when empty
     const col = m => ({ key: m.metricKey, label: m.label, metric: m });
     const strays = [...present].filter(k => !known.has(k)).map(k => ({ key: k, label: k, metric: null }));
     const of = b => data.metrics.filter(m => m.block === b && shows(m)).map(col);
@@ -795,6 +796,30 @@
   // 'YYYY-MM-DD' -> 'Dec 22', read as UTC so no local zone shifts the day.
   const shortDay = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
+  // One-time tidy of the columns the workbook brought in: count, show, then change on a yes.
+  const tidyLines = r => [
+    ...r.merged.map(m => `${m.label}: ${m.valuesMoved} values and ${m.flagsMoved} flagged cells ${r.written ? 'moved' : 'to move'} into P.AI's own column; ${m.valuesKept} where P.AI already has a number (its number stays)${m.flagsLeft ? '; ' + m.flagsLeft + ' flagged cells cannot move and stay put' : ''}`),
+    `${r.madeFillIn} columns ${r.written ? 'made' : 'to make'} permanent fill-in columns (Handbook Pending, I-9 Pending, Deposits in Transit $)`,
+    `Schedule Checker: ${r.dropValues} values ${r.written ? 'removed' : 'to remove'}${r.dropFlags ? ' (kept: ' + r.dropFlags + ' cells have comments)' : ''}`,
+  ];
+  async function tidyColumns() {
+    const btn = $('tidyBtn');
+    const note = $('uploadNote');
+    showError('');
+    btn.disabled = true;
+    try {
+      const lines = tidyLines(await send('POST', '/tidy-columns', {}));
+      note.replaceChildren(...lines.map(t => el('p', null, t)));
+      if (!confirm('Tidy the workbook columns? This changes every loaded week.\n\n' + lines.join('\n'))) return;
+      note.replaceChildren(...tidyLines(await send('POST', '/tidy-columns', { confirm: 'yes' })).map(t => el('p', null, t)));
+      if (data) await selectWeek(data.week.weekStart);
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   // The shared Excel workbook: count first, show the counts, then load on a yes.
   const workbookLines = r => [
     `${r.commentsAdded} comments ${r.written ? 'added' : 'to add'} (${r.commentsAlready} already here), on ${r.cellsMatched} cells already flagged and ${r.cellsNew} not flagged before`,
@@ -1045,6 +1070,7 @@
   $('upWorkbook').addEventListener('change', e => uploadWorkbook(e.target));
   $('pullBtn').addEventListener('click', pullFrs);
   $('colAdd').addEventListener('click', addColumn);
+  $('tidyBtn').addEventListener('click', tidyColumns);
   $('remindBtn').addEventListener('click', remindCoaches);
   $('otherBtn').addEventListener('click', openOther);
   $('otherPreview').addEventListener('click', previewOther);

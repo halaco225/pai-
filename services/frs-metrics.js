@@ -41,9 +41,9 @@ const ROWS = [
   [B, 'pct_lt30', ['% <30']],
   [B, 'pct_gt45', ['% > 45']],
   [B, 'prod_lt15', ['Prod % < 15']],
-  [B, 'otd', ['OTD', 'PTD OTD']],
+  [B, 'otd', ['OTD', 'PTD OTD', 'OTD PTD']],
   [B, 'avg_make_time', ['Avg Make Time']],
-  [B, 'avg_prod_time', ['Avg Prod Time']],
+  [B, 'avg_prod_time', ['Avg Prod Time', 'Prod Time PTD']],
   [B, 'turn_lt1', ['Turn % < 1']],
   [B, 'rack_time', ['Rack Time']],
   [B, 'of_deliveries', ['OF Deliveries']],
@@ -73,6 +73,11 @@ for (const m of METRICS) {
   if (m.block === X) continue;
   for (const a of m.aliases) BY_HEADER[m.block + '|' + norm(a)] = m.key;
 }
+// The shared workbook keeps these two in its bottom block, as fractions of 1. P.AI's own columns are whole percents.
+BY_HEADER[B + '|' + norm('WIN PTD')] = 'win_score';
+BY_HEADER[B + '|' + norm('HutBot PTD')] = 'hutbot_on_time_pct';
+const PERCENT_KEYS = ['win_score', 'hutbot_on_time_pct'];
+const asPercent = n => (typeof n === 'number' && Math.abs(n) <= 1.5 ? Math.round(n * 1e6) / 1e4 : n);
 
 // metric_key is VARCHAR(60). A longer key is cut and ends in a hash of the whole
 // header, so two long headers sharing a start stay two columns, and the same
@@ -86,4 +91,4 @@ function metricKeyForHeader(block, header) {
   return { key: full.slice(0, 51) + '_' + crypto.createHash('sha1').update(full).digest('hex').slice(0, 8), known: false };
 }
 
-module.exports = { METRICS, metricKeyForHeader };
+module.exports = { METRICS, metricKeyForHeader, PERCENT_KEYS, asPercent };

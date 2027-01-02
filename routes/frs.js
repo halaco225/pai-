@@ -117,7 +117,11 @@ router.get('/week/:weekStart', wrap(async (req, res) => {
     r.cells[v.metricKey] = { num: v.num, text: v.text };
   }
   const rows = [...byKey.values()].sort((x, y) => x.rowOrder - y.rowOrder);
-  for (const r of rows) if (r.rowType === 'store' && wins[r.storeId] != null) r.cells.win_score = { num: wins[r.storeId], text: null };
+  // A score saved for this week wins; the SMG pull only fills the gaps.
+  for (const r of rows) {
+    const have = r.cells.win_score;
+    if (r.rowType === 'store' && wins[r.storeId] != null && !(have && have.num != null)) r.cells.win_score = { num: wins[r.storeId], text: null };
+  }
   const reviewer = access.canUpload(user);
   res.json({
     week, metrics, rows,
@@ -472,6 +476,15 @@ router.post('/pull', wrap(async (req, res) => {
   if (week.weekEnd >= easternDay(new Date())) return fail(res, 400, 'That week has not ended');
   const r = await pullWeek(week.weekStart, user.username);
   if (!r.ok) return fail(res, 502, r.error);
+  res.json(r);
+}));
+
+// One-time: fold the workbook's PTD columns into P.AI's own, keep three as fill-in columns,
+// drop Schedule Checker. Counts only unless confirm is 'yes'.
+router.post('/tidy-columns', wrap(async (req, res) => {
+  if (!access.canEditThresholds(req.session.user)) return fail(res, 403, 'Only an admin can do that');
+  const r = await db.tidyColumns((req.body || {}).confirm === 'yes');
+  if (!r) return fail(res, 503, 'No database');
   res.json(r);
 }));
 

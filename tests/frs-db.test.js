@@ -259,3 +259,48 @@ describe('getCommentHistory', () => {
     expect(await frs.getCommentHistory({ storeIds: null })).toEqual({ comments: [], more: false });
   });
 });
+
+describe('tidyColumns', () => {
+  let cq;
+  const csql = () => cq.mock.calls.map(c => c[0]);
+  beforeEach(() => {
+    cq = jest.fn().mockResolvedValue({ rows: [{ n: 3 }], rowCount: 0 });
+    getPool.mockReturnValue({ query: q, connect: async () => ({ query: cq, release: jest.fn() }) });
+  });
+
+  test('a count-only run reads, changes nothing and rolls back', async () => {
+    const r = await frs.tidyColumns(false);
+    expect(r).toMatchObject({ written: false, madeFillIn: 3, dropValues: 3, dropFlags: 3 });
+    expect(r.merged.map(m => [m.from, m.to, m.valuesMoved])).toEqual([
+      ['x_bottom_otd_ptd', 'otd', 3], ['x_bottom_prod_time_ptd', 'avg_prod_time', 3],
+      ['x_bottom_win_ptd', 'win_score', 3], ['x_bottom_hutbot_ptd', 'hutbot_on_time_pct', 3],
+    ]);
+    expect(csql().filter(s => /^\s*(INSERT|UPDATE|DELETE)/.test(s))).toEqual([]);
+    expect(csql()[0]).toBe('BEGIN');
+    expect(csql()[csql().length - 1]).toBe('ROLLBACK');
+  });
+
+  test('a confirmed run moves, scales only the two percent columns, and commits', async () => {
+    const r = await frs.tidyColumns(true);
+    expect(r.written).toBe(true);
+    const moves = cq.mock.calls.filter(c => c[0].includes('INSERT INTO frs_values'));
+    expect(moves.map(c => c[1])).toEqual([
+      ['x_bottom_otd_ptd', 'otd', false], ['x_bottom_prod_time_ptd', 'avg_prod_time', false],
+      ['x_bottom_win_ptd', 'win_score', true], ['x_bottom_hutbot_ptd', 'hutbot_on_time_pct', true],
+    ]);
+    // P.AI's own number is never replaced: the update only fires on an empty cell.
+    expect(moves[0][0]).toContain('WHERE frs_values.num IS NULL AND frs_values.txt IS NULL');
+    // Flags move by key, so comments and follow-ups stay attached; nothing deletes a flag or a comment.
+    expect(csql().some(s => s.includes('UPDATE frs_flags f SET metric_key = $2'))).toBe(true);
+    expect(csql().some(s => /DELETE FROM frs_(flags|comments)/.test(s))).toBe(false);
+    expect(cq.mock.calls.find(c => c[0].includes("SET input_type = 'number'"))[1]).toEqual([['x_top_handbook_pending', 'x_top_i_9_pending', 'x_bottom_deposits_in_transit']]);
+    expect(csql()[csql().length - 1]).toBe('COMMIT');
+  });
+
+  test('a failure rolls everything back', async () => {
+    cq.mockImplementation(async s => { if (s.includes('DELETE FROM frs_values')) throw new Error('boom'); return { rows: [{ n: 1 }] }; });
+    await expect(frs.tidyColumns(true)).rejects.toThrow('boom');
+    expect(csql()[csql().length - 1]).toBe('ROLLBACK');
+    expect(csql()).not.toContain('COMMIT');
+  });
+});
