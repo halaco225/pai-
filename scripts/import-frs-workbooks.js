@@ -17,6 +17,15 @@ function statusFromFill(argb) {
   return ANSWERED.includes(argb) ? 'answered' : null;
 }
 
+// Green means closed. The two stock greens, or the theme's green accent in a strong shade.
+// shortcut: theme slots 6 and 9 are green in the current Office theme only; a re-themed workbook needs its own list.
+// The palest tint is left out: it is used as plain shading on whole columns.
+function isGreen(fg) {
+  if (!fg) return false;
+  if (fg.argb) return fg.argb === 'FF00B050' || fg.argb === 'FF92D050';
+  return (fg.theme === 6 || fg.theme === 9) && (fg.tint || 0) < 0.6;
+}
+
 function weekFromSheetName(name, year) {
   const m = /^p(\d+)w(\d+)$/i.exec(String(name).trim());
   return m ? weekFromParts(year, +m[1], +m[2]) : null;
@@ -134,11 +143,14 @@ function readSheet(ws, wbFiles, personsXml, week) {
     for (const { i, key } of cols) {
       const ref = colName(i + 1) + (r + 1);
       const comments = byRef.get(ref);
+      const closed = isGreen(ws.getCell(r + 1, i + 1).fill?.fgColor);
       if (comments) {
         used.add(ref);
-        flags.push({ storeId, metricKey: key, origin: 'manual', status: 'answered', comments });
+        flags.push({ storeId, metricKey: key, origin: 'manual', status: 'answered', comments, closed });
       } else if (statusFromFill(ws.getCell(r + 1, i + 1).fill?.fgColor?.argb) === 'waiting') {
         flags.push({ storeId, metricKey: key, origin: 'auto', status: 'waiting', comments: [] });
+      } else if (closed) {
+        flags.push({ storeId, metricKey: key, origin: 'manual', status: 'closed', comments: [], closed });
       }
     }
   });
@@ -183,6 +195,7 @@ async function run(argv) {
       const week = weekFromSheetName(ws.name, year);
       if (!week) continue;
       const s = readSheet(ws, wbFiles, personsXml, week);
+      s.flags = s.flags.filter(f => f.status !== 'closed'); // green with no comment: only the page's workbook upload uses it
       if (!s.parsed.storeCount) { console.log(`${week.label}: no stores, ignored`); continue; } // an empty template tab
       const action = weekAction({
         hasImportLoad: loaded.has(week.weekStart), seenThisRun: seen.has(week.weekStart), hasLiveLoad: live.has(week.weekStart),
@@ -233,7 +246,7 @@ function weekAction({ hasImportLoad, importedCommentCount, seenThisRun, hasLiveL
   return importedCommentCount > 0 ? 'skip-partial' : 'import';
 }
 
-module.exports = { statusFromFill, weekFromSheetName, parseThreaded, matchAuthor, weekAction, loadWorkbook, readSheet };
+module.exports = { statusFromFill, weekFromSheetName, parseThreaded, matchAuthor, weekAction, loadWorkbook, readSheet, isGreen };
 
 if (require.main === module) {
   run(process.argv.slice(2)).then(code => process.exit(code), e => { console.error(e.message); process.exit(1); });

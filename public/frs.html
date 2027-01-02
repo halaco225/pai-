@@ -774,6 +774,7 @@
   const workbookLines = r => [
     `${r.commentsAdded} comments ${r.written ? 'added' : 'to add'} (${r.commentsAlready} already here), on ${r.cellsMatched} cells already flagged and ${r.cellsNew} not flagged before`,
     `${r.highlightsNew} yellow cells with no comment ${r.written ? 'now marked' : 'to mark'} as needing one (${r.highlightsMatched} already flagged)`,
+    `${r.closed} green cells ${r.written ? 'closed' : 'to close'}`,
     `${r.valuesFilled} hand-filled values${r.newColumns.length ? ' in ' + r.newColumns.join(', ') : ''}`,
     `Numbers: ${r.numbersSame} match, ${r.numbersDiffer} differ (none are changed)`,
     `Left behind: ${r.notOnStoreRows} notes on total rows, ${r.notInWeek} on cells this week does not have`,

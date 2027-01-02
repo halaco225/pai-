@@ -9,6 +9,7 @@ const { loadWorkbook, readSheet, weekFromSheetName, matchAuthor } = require('../
 const NO_NAME = 'FRS workbook'; // Excel kept no name for a guest of the shared file
 const cell = (storeId, metricKey) => `${storeId}|${metricKey}`;
 const tidy = s => String(s || '').trim().slice(0, 4000);
+const done = s => s === 'closed' || s === 'cleared';
 const close = (a, b) => Math.abs(a - b) <= 0.005 + Math.abs(b) * 0.0005;
 
 // The tab for this week ('p13w4'), read the way the one-off import reads it.
@@ -53,7 +54,7 @@ async function mergeWorkbook({ week, sheet, roster, fileName, by, write }) {
     m.set(b, (m.get(b) || 0) + 1);
   }
   const todo = [], inSheet = new Set();
-  const n = { commentsAdded: 0, commentsAlready: 0, noName: 0, cellsMatched: 0, cellsNew: 0, highlightsNew: 0, highlightsMatched: 0, notInWeek: 0 };
+  const n = { commentsAdded: 0, commentsAlready: 0, noName: 0, cellsMatched: 0, cellsNew: 0, highlightsNew: 0, highlightsMatched: 0, closed: 0, notInWeek: 0 };
   for (const f of sheet.flags) {
     const k = cell(f.storeId, f.metricKey);
     if (!liveCell.has(k) && !fill.some(v => cell(v.storeId, v.metricKey) === k)) { n.notInWeek += f.comments.length || 1; continue; }
@@ -69,27 +70,33 @@ async function mergeWorkbook({ week, sheet, roster, fileName, by, write }) {
       if (!c.authorName) n.noName++;
     }
     n.commentsAdded += fresh.length;
+    // Green in the workbook: close it, unless it is already closed or cleared here. Green with no comment and no flag here has nothing to close.
+    const toClose = !!f.closed && (ex ? !done(ex.status) : f.comments.length > 0);
+    if (toClose) n.closed++;
+    if (f.status === 'closed') { if (toClose) todo.push({ f, fresh, toClose }); continue; }
     if (f.comments.length) n[ex ? 'cellsMatched' : 'cellsNew']++; else n[ex ? 'highlightsMatched' : 'highlightsNew']++;
     // A waiting flag that already has this sheet's comments is a run that stopped half-way: finish it.
     const stuck = !!ex && ex.status === 'waiting' && f.comments.length > 0;
-    if (fresh.length || !ex || stuck) todo.push({ f, fresh, stuck });
+    if (fresh.length || !ex || stuck || toClose) todo.push({ f, fresh, stuck, toClose });
   }
   const piOnly = flags.filter(f => f.status === 'waiting' && !inSheet.has(cell(f.storeId, f.metricKey))).length;
 
   if (write) {
     for (const u of newColumns) await db.ensureMetric(u.key, u.header, u.block);
     if (fill.length) await db.upsertValues(ws, fill);
-    for (const { f, fresh, stuck } of todo) {
+    for (const { f, fresh, stuck, toClose } of todo) {
       // Made by hand, not 'auto': a reload removes an auto flag that no rule backs.
       // Born waiting and answered only after its comments are in, so a stop half-way is picked up next run.
       const flag = await db.insertFlag({ weekStart: ws, storeId: f.storeId, metricKey: f.metricKey, origin: 'manual', status: 'waiting', by });
-      if (!fresh.length && !stuck) continue;
+      if (!fresh.length && !stuck && !toClose) continue;
       for (const c of fresh) {
         await db.addComment({ flagId: flag.id, author: matchAuthor(c.authorName, roster), authorName: String(c.authorName || NO_NAME).slice(0, 100), body: c.body, writtenAt: c.writtenAt, imported: true });
       }
-      const next = nextStatus(flag.status === 'cleared' ? nextStatus('cleared', 'reopen') : flag.status, 'comment');
+      let next = flag.status;
+      if (fresh.length || stuck) next = nextStatus(next === 'cleared' ? nextStatus('cleared', 'reopen') : next, 'comment');
+      if (toClose && !done(next)) next = nextStatus(next, 'close');
       if (next !== flag.status) await db.setFlagStatus(flag.id, next, by);
-      if (flag.status === 'waiting') await settleFollowUps(flag, a);
+      if (flag.status === 'waiting' && next !== 'waiting') await settleFollowUps(flag, a);
     }
     await db.saveWeekLoad({ weekStart: ws, year: week.year, period: week.period, week: week.week, kind: 'workbook', fileName, loadedBy: by });
   }

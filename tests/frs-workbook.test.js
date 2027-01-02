@@ -160,3 +160,42 @@ describe('POST /api/frs/upload/workbook', () => {
     spy.mockRestore();
   });
 });
+
+describe('green means closed', () => {
+  const { isGreen } = require('../scripts/import-frs-workbooks');
+
+  test.each([
+    [{ argb: 'FF00B050' }, true], [{ argb: 'FF92D050' }, true], [{ theme: 6, tint: 0.4 }, true],
+    [{ theme: 6, tint: 0.8 }, false], [{ argb: 'FFFFFF00' }, false], [{ argb: 'FFFFE699' }, false], [{ theme: 4, tint: 0.4 }, false], [undefined, false],
+  ])('fill %p green: %p', (fg, want) => expect(isGreen(fg)).toBe(want));
+
+  test('a green commented cell ends closed: new, waiting or answered here; a cleared or closed one is left', async () => {
+    db.getFlags.mockResolvedValue([
+      { id: 'f1', storeId: '000001', metricKey: 'cos_var_pct', status: 'answered', origin: 'manual' },
+      { id: 'f2', storeId: '000001', metricKey: 'rgm_hours', status: 'cleared', origin: 'auto' },
+    ]);
+    db.getWeekComments.mockResolvedValue([{ flagId: 'f1', body: 'Why' }]);
+    db.getValues.mockResolvedValue([sv('000001', 'cos_var_pct', 1.5), sv('000001', 'rgm_hours', 40), sv('000001', 'disc_pct', 2)]);
+    db.insertFlag.mockImplementation(async f => (f.metricKey === 'cos_var_pct' ? { id: 'f1', status: 'answered' } : { id: 'new', status: 'waiting' }));
+    const r = await run(sheetOf([], [
+      { storeId: '000001', metricKey: 'cos_var_pct', status: 'answered', closed: true, comments: [note('Why')] }, // loaded before green was known
+      { storeId: '000001', metricKey: 'rgm_hours', status: 'closed', closed: true, comments: [] },
+      { storeId: '000001', metricKey: 'disc_pct', status: 'answered', closed: true, comments: [note('Fixed')] },
+    ]));
+    expect(r).toMatchObject({ closed: 2, commentsAdded: 1, commentsAlready: 1 });
+    expect(db.setFlagStatus.mock.calls).toEqual([['f1', 'closed', 'boss'], ['new', 'closed', 'boss']]);
+    expect(db.addComment).toHaveBeenCalledTimes(1);
+  });
+
+  test('green with no comment closes what P.AI is waiting on, and makes nothing where there is no flag', async () => {
+    db.getFlags.mockResolvedValue([{ id: 'f1', storeId: '000001', metricKey: 'cos_var_pct', status: 'waiting', origin: 'auto' }]);
+    db.insertFlag.mockResolvedValue({ id: 'f1', status: 'waiting', storeId: '000001' });
+    const r = await run(sheetOf([], [
+      { storeId: '000001', metricKey: 'cos_var_pct', status: 'closed', closed: true, comments: [] },
+      { storeId: '000001', metricKey: 'rgm_hours', status: 'closed', closed: true, comments: [] },
+    ]));
+    expect(r).toMatchObject({ closed: 1, highlightsNew: 0, highlightsMatched: 0, piOnly: 0 });
+    expect(db.insertFlag).toHaveBeenCalledTimes(1);
+    expect(db.setFlagStatus).toHaveBeenCalledWith('f1', 'closed', 'boss');
+  });
+});
