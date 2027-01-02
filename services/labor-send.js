@@ -27,6 +27,18 @@ function message({ storeName, label, range, forecast, target, sender, first }) {
   return s;
 }
 
+// Pacing for the week in progress: labor used so far plus what is still on the
+// schedule, against the target. diff is target minus that, so negative is over.
+function paceMessage({ storeName, label, diff, sender, first }) {
+  let s = `${storeName} ${label} pacing: based on the labor you have already used and what you have left scheduled this week, `;
+  s += diff < 0
+    ? `you will overuse labor by ${money(-diff)}. Text me what adjustments you are making to ensure you hit labor.`
+    : `you are on pace to finish ${money(diff)} under your labor target. Keep it there.`;
+  s += ` - ${sender}`;
+  if (first) s += ' Reply STOP to opt out.';
+  return s;
+}
+
 const configured = () => ({
   sms: !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER),
   email: !!process.env.VELOCITY_EMAIL_PASS,
@@ -52,4 +64,4 @@ async function sendEmail(to, subject, body) {
   await transporter.sendMail({ from: `"P.AI Labor" <${user}>`, to, subject, text: body });
 }
 
-module.exports = { normPhone, normEmail, message, configured, sendSms, sendEmail };
+module.exports = { normPhone, normEmail, message, paceMessage, configured, sendSms, sendEmail };

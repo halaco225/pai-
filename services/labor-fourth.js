@@ -46,7 +46,7 @@ async function pullWeek(week, today) {
   const soFar = new Map((await pullRange(week.weekStart, through)).stores.map(s => [s.storeId, s]));
   for (const s of full.stores) {
     const w = soFar.get(s.storeId);
-    Object.assign(s, { wtdSales: w ? w.sales : null, wtdActual: w ? w.actual : null, wtdThrough: through });
+    Object.assign(s, { wtdSales: w ? w.sales : null, wtdActual: w ? w.actual : null, wtdSched: w ? w.sched : null, wtdThrough: through });
   }
   return full;
 }

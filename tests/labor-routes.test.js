@@ -527,6 +527,44 @@ describe('HotSchedules', () => {
     ]);
   });
 
+  test('mid-week with the schedule split at yesterday: pacing is labor used plus labor left scheduled, against the target', async () => {
+    now.mockReturnValue(Date.parse('2027-01-08T15:00:00Z'));
+    db.getHs.mockResolvedValue(pulled({ wtdSales: 5000, wtdActual: 1100, wtdSched: 900, wtdThrough: '2027-01-07' }));
+    const s = (await get()).body.stores[0];
+    // 2100 scheduled for the week, 900 of it already behind us: 1200 left, on top of 1100 used.
+    expect(s.pace).toMatchObject({ labor: 1100, left: 1200, projected: 2300, target: s.target.total });
+    expect(s.pace.diff).toBeCloseTo(s.target.total - 2300, 6);
+  });
+
+  test('pacing goes out by text in those words, and is logged as pacing, not as the target', async () => {
+    now.mockReturnValue(Date.parse('2027-01-08T15:00:00Z'));
+    db.getHs.mockResolvedValue(pulled({ wtdSales: 5000, wtdActual: 1100, wtdSched: 900, wtdThrough: '2027-01-07' }));
+    db.getContacts.mockResolvedValue([{ id: 1, storeId: '010001', kind: 'sms', address: '+15552010101', label: 'RGM', optedOut: false }]);
+    sender.configured.mockReturnValue({ sms: true, email: true });
+    db.reachedBefore.mockResolvedValue(['+15552010101']);
+    const s = (await get()).body.stores[0], diff = s.target.total - 2300;
+    const money = n => '$' + Math.round(n).toLocaleString('en-US');
+    const want = `Store One P1 W2 pacing: based on the labor you have already used and what you have left scheduled this week, ${diff < 0
+      ? `you will overuse labor by ${money(-diff)}. Text me what adjustments you are making to ensure you hit labor.`
+      : `you are on pace to finish ${money(diff)} under your labor target. Keep it there.`} - Coach`;
+    const pv = (await request(app).get(`/api/labor/week/${WEEK}/send?what=pace`)).body.stores[0];
+    expect(pv).toMatchObject({ held: null, body: want });
+    const r = await request(app).post(`/api/labor/week/${WEEK}/send`).send({ storeIds: ['010001'], what: 'pace' });
+    expect(sender.sendSms).toHaveBeenCalledWith('+15552010101', want);
+    expect(db.logSend).toHaveBeenCalledWith(expect.objectContaining({ what: 'pace', ok: true }));
+    expect(r.body.results).toHaveLength(1);
+  });
+
+  test('pacing is held when there is nothing to pace: a week not running, or no schedule split yet', async () => {
+    db.getContacts.mockResolvedValue([{ id: 1, storeId: '010001', kind: 'sms', address: '+15552010101', label: 'RGM', optedOut: false }]);
+    sender.configured.mockReturnValue({ sms: true, email: true });
+    const held = async () => (await request(app).get(`/api/labor/week/${WEEK}/send?what=pace`)).body.stores[0].held;
+    expect(await held()).toBe('Pacing is for the week in progress');
+    now.mockReturnValue(Date.parse('2027-01-08T15:00:00Z'));
+    db.getHs.mockResolvedValue(pulled({ wtdSales: 5000, wtdActual: 1100, wtdThrough: '2027-01-07' }));
+    expect(await held()).toBe('No pacing yet');
+  });
+
   test('the day after the week ends, HotSchedules sales stand in until FRS loads, and FRS wins when it does', async () => {
     now.mockReturnValue(Date.parse('2027-01-12T15:00:00Z'));
     db.getHs.mockResolvedValue(pulled({ sales: 12500, actual: 2300, pulledAt: '2027-01-12T14:00:00Z' }));

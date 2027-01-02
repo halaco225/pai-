@@ -61,3 +61,11 @@ test('a number that replied STOP comes back marked as opted out; other failures 
   mockCreate.mockRejectedValueOnce(Object.assign(new Error('Invalid number'), { code: 21211 }));
   await expect(s.sendSms('+15552010101', 'x')).rejects.toMatchObject({ optedOut: false, message: 'Invalid number' });
 });
+
+test('the pacing message says over or under in plain characters and fits in two text segments', () => {
+  const over = s.paceMessage({ storeName: 'Store With A Fairly Long Name Indeed', label: 'P13 W4', diff: -186.4, sender: 'Christopher', first: true });
+  expect(over).toBe('Store With A Fairly Long Name Indeed P13 W4 pacing: based on the labor you have already used and what you have left scheduled this week, you will overuse labor by $186. Text me what adjustments you are making to ensure you hit labor. - Christopher Reply STOP to opt out.');
+  expect(over.length).toBeLessThanOrEqual(320);
+  expect(over).toMatch(/^[\x20-\x7E]+$/);
+  expect(s.paceMessage({ storeName: 'Store One', label: 'P1 W1', diff: 40, sender: 'Coach' })).toContain('you are on pace to finish $40 under your labor target. Keep it there. - Coach');
+});

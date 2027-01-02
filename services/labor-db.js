@@ -40,7 +40,7 @@ async function initLaborDB() {
     pulled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (week_start, store_id)
   )`);
-  for (const c of ['wtd_sales NUMERIC', 'wtd_actual NUMERIC', 'wtd_through DATE'])
+  for (const c of ['wtd_sales NUMERIC', 'wtd_actual NUMERIC', 'wtd_through DATE', 'wtd_sched NUMERIC'])
     await p.query(`ALTER TABLE labor_hs ADD COLUMN IF NOT EXISTS ${c}`);
   await p.query(`CREATE TABLE IF NOT EXISTS labor_contact (
     id SERIAL PRIMARY KEY, store_id VARCHAR(6) NOT NULL,
@@ -55,6 +55,8 @@ async function initLaborDB() {
     ok BOOLEAN NOT NULL, error TEXT, sent_by VARCHAR(50) NOT NULL, sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
   await p.query(`CREATE INDEX IF NOT EXISTS idx_labor_send_week ON labor_send (week_start, store_id)`);
+  // 'target' or 'pace': a pacing text must not read as the target having gone out.
+  await p.query(`ALTER TABLE labor_send ADD COLUMN IF NOT EXISTS what VARCHAR(8) NOT NULL DEFAULT 'target'`);
 }
 
 // One statement, so a failed upload leaves the old plan whole. Stores are
@@ -177,13 +179,13 @@ async function saveHs(weekStart, rows) {
   if (!p || !rows.length) return;
   const col = k => rows.map(r => r[k] ?? null);
   await p.query(
-    `INSERT INTO labor_hs (week_start, store_id, sales, sched_dollars, act_dollars, wtd_sales, wtd_actual, wtd_through)
-     SELECT $1::date, s, a, b, c, d, e, f::date
-     FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[], $8::text[]) AS u(s, a, b, c, d, e, f)
+    `INSERT INTO labor_hs (week_start, store_id, sales, sched_dollars, act_dollars, wtd_sales, wtd_actual, wtd_through, wtd_sched)
+     SELECT $1::date, s, a, b, c, d, e, f::date, g
+     FROM unnest($2::text[], $3::numeric[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[], $8::text[], $9::numeric[]) AS u(s, a, b, c, d, e, f, g)
      ON CONFLICT (week_start, store_id) DO UPDATE SET
        sales = EXCLUDED.sales, sched_dollars = EXCLUDED.sched_dollars, act_dollars = EXCLUDED.act_dollars,
-       wtd_sales = EXCLUDED.wtd_sales, wtd_actual = EXCLUDED.wtd_actual, wtd_through = EXCLUDED.wtd_through, pulled_at = NOW()`,
-    [weekStart, col('storeId'), col('sales'), col('sched'), col('actual'), col('wtdSales'), col('wtdActual'), col('wtdThrough')]);
+       wtd_sales = EXCLUDED.wtd_sales, wtd_actual = EXCLUDED.wtd_actual, wtd_through = EXCLUDED.wtd_through, wtd_sched = EXCLUDED.wtd_sched, pulled_at = NOW()`,
+    [weekStart, col('storeId'), col('sales'), col('sched'), col('actual'), col('wtdSales'), col('wtdActual'), col('wtdThrough'), col('wtdSched')]);
 }
 
 // Keyed "store|week", like the period rows.
@@ -192,10 +194,10 @@ async function getHs(fromWeek, toWeek) {
   if (!p) return {};
   const { rows } = await p.query(
     `SELECT store_id, ${D('week_start')} AS week_start, sales, sched_dollars, act_dollars, pulled_at,
-            wtd_sales, wtd_actual, ${D('wtd_through')} AS wtd_through FROM labor_hs
+            wtd_sales, wtd_actual, wtd_sched, ${D('wtd_through')} AS wtd_through FROM labor_hs
      WHERE week_start BETWEEN $1 AND $2`, [fromWeek, toWeek]);
   const out = {};
-  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = { sales: num(r.sales), sched: num(r.sched_dollars), actual: num(r.act_dollars), pulledAt: r.pulled_at, wtdSales: num(r.wtd_sales), wtdActual: num(r.wtd_actual), wtdThrough: r.wtd_through };
+  for (const r of rows) out[`${r.store_id}|${r.week_start}`] = { sales: num(r.sales), sched: num(r.sched_dollars), actual: num(r.act_dollars), pulledAt: r.pulled_at, wtdSales: num(r.wtd_sales), wtdActual: num(r.wtd_actual), wtdSched: num(r.wtd_sched), wtdThrough: r.wtd_through };
   return out;
 }
 
@@ -329,21 +331,21 @@ async function markOptedOut(id) {
   await p.query(`UPDATE labor_contact SET opted_out = TRUE WHERE id = $1`, [id]);
 }
 
-async function logSend({ weekStart, storeId, kind, address, body, ok, error, by }) {
+async function logSend({ weekStart, storeId, kind, address, body, ok, error, by, what = 'target' }) {
   const p = getPool();
   if (!p) return;
   await p.query(
-    `INSERT INTO labor_send (week_start, store_id, kind, address, body, ok, error, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [weekStart, storeId, kind, address, body, ok, error || null, by]);
+    `INSERT INTO labor_send (week_start, store_id, kind, address, body, ok, error, sent_by, what) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [weekStart, storeId, kind, address, body, ok, error || null, by, what]);
 }
 
-// The latest send that went through, per store, for one week.
+// The latest target that went through, per store, for one week.
 async function getLastSends(weekStart) {
   const p = getPool();
   if (!p) return {};
   const { rows } = await p.query(
     `SELECT DISTINCT ON (store_id) store_id, sent_at, sent_by FROM labor_send
-     WHERE week_start = $1 AND ok ORDER BY store_id, sent_at DESC`, [weekStart]);
+     WHERE week_start = $1 AND ok AND what = 'target' ORDER BY store_id, sent_at DESC`, [weekStart]);
   const out = {};
   for (const r of rows) out[r.store_id] = { at: r.sent_at, by: r.sent_by };
   return out;

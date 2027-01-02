@@ -49,7 +49,7 @@ function hsState(week, hs) {
   // While the week runs, the running total should reach yesterday; a read from before that is stale.
   const running = today() > week.weekStart && today() <= week.weekEnd;
   const behind = running && pulledAt && Date.now() - Date.parse(pulledAt) > RETRY_MS
-    && !Object.entries(hs).some(([k, v]) => k.endsWith('|' + week.weekStart) && v.wtdThrough === shift(today(), -1));
+    && !Object.entries(hs).some(([k, v]) => k.endsWith('|' + week.weekStart) && v.wtdThrough === shift(today(), -1) && v.wtdSched != null);
   const stale = !pulledAt || behind || (today() > week.weekEnd ? !afterEnd : Date.now() - Date.parse(pulledAt) > STALE_MS);
   // A pull that just failed is not tried again behind the page for a while: it is the
   // same login the morning brief uses, and a tab left open would hammer it.
@@ -230,8 +230,13 @@ async function build(user, week) {
         .map(d => { const pct = d.pct <= 1 ? d.pct * 100 : d.pct; return { day: d.day, sales: d.sales, pct, labor: d.sales * pct / 100 }; }),
       post: tally.length ? tally[tally.length - 1] : null, tally,
       accuracy: both.length ? { weeks: both.length, forecast: fc, sales: sold, pct: (fc / sold - 1) * 100 } : null,
+      // With the schedule split at yesterday: labor used plus what is still scheduled, against
+      // the target. Without it, labor so far against the target's share of sales so far.
       pace: !running ? null : soFar && t && forecast > 0
-        ? { days: soFar.days, sales: soFar.sales, labor: soFar.labor, laborPct: soFar.labor / soFar.sales * 100, targetPct: t.total / forecast * 100, diff: t.total / forecast * soFar.sales - soFar.labor }
+        ? { days: soFar.days, sales: soFar.sales, labor: soFar.labor, laborPct: soFar.labor / soFar.sales * 100, targetPct: t.total / forecast * 100,
+          ...(h.sched > 0 && h.wtdSched != null
+            ? (left => ({ left, projected: soFar.labor + left, target: t.total, diff: t.total - soFar.labor - left }))(Math.max(0, h.sched - h.wtdSched))
+            : { diff: t.total / forecast * soFar.sales - soFar.labor }) }
         : math.pace(p, settings, dailyBy.get(`${id}|${week.weekStart}`), daasPct),
       ptd: done.length ? { weeks: done.length, sales: sum('sales'), target: sum('target'), labor: sum('labor'), diff: sum('diff') } : null,
       ladder: t ? math.ladder(p, settings, forecast, daasPct) : [],
@@ -389,17 +394,21 @@ router.delete('/contact/:id', wrap(async (req, res) => {
 const dayText = ymd => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 // What would go out, store by store, and why a store is held back.
-async function outbox(user, week) {
+async function outbox(user, week, what = 'target') {
   const data = await build(user, week);
   const texted = new Set(await db.reachedBefore(data.stores.flatMap(s => s.contacts.filter(c => c.kind === 'sms').map(c => c.address))));
   return data.stores.map(s => {
     const to = s.contacts.filter(c => !c.optedOut && data.channels[c.kind]);
     // The target goes out first and the schedule is built to it, so sending waits on neither a schedule nor a tick.
-    const held = !s.target ? 'No target yet'
+    const held = what === 'pace' && !(s.pace && s.pace.projected != null) ? (data.running ? 'No pacing yet' : 'Pacing is for the week in progress')
+      : !s.target ? 'No target yet'
       : !s.contacts.length ? 'No contact saved'
       : !to.length ? 'No contact can be reached' : null;
     const at = d => s.ladder.find(r => r.sales === s.forecast + d);
-    const text = first => (s.target ? sender.message({
+    const label = `P${week.period} W${week.week}`, from = String(user.name || '').split(' ')[0];
+    const text = first => (what === 'pace' ? (s.pace && s.pace.projected != null
+      ? sender.paceMessage({ storeName: s.storeName || s.storeId, label, diff: s.pace.diff, sender: from, first }) : null)
+      : s.target ? sender.message({
       storeName: s.storeName || s.storeId, label: `P${week.period} W${week.week}`, range: `${dayText(week.weekStart)}-${dayText(week.weekEnd)}`,
       forecast: s.forecast, target: s.target.total, up: at(1000), down: at(-1000),
       sender: String(user.name || '').split(' ')[0], first,
@@ -416,7 +425,7 @@ async function outbox(user, week) {
 router.get('/week/:weekStart/send', wrap(async (req, res) => {
   const week = weekOf(req.params.weekStart);
   if (!week) return fail(res, 400, 'Not the start of a fiscal week');
-  const box = await outbox(req.session.user, week);
+  const box = await outbox(req.session.user, week, req.query.what === 'pace' ? 'pace' : 'target');
   res.json({ channels: sender.configured(), stores: box.map(({ to, plan, ...s }) => ({ ...s, to: to.map(({ id, kind, address, label }) => ({ id, kind, address, label })) })) });
 }));
 
@@ -424,28 +433,28 @@ router.post('/week/:weekStart/send', wrap(async (req, res) => {
   const week = weekOf(req.params.weekStart);
   if (!week) return fail(res, 400, 'Not the start of a fiscal week');
   if (today() > week.weekEnd) return fail(res, 409, 'That week is over');
-  const want = (req.body || {}).storeIds;
+  const want = (req.body || {}).storeIds, what = (req.body || {}).what === 'pace' ? 'pace' : 'target';
   if (!Array.isArray(want) || !want.length || want.length > 500) return fail(res, 400, 'Choose at least one store');
   const ids = new Set(want.map(normStoreId));
   // The outbox is built from this user's scope, so a store they cannot see is simply not in it.
-  const box = (await outbox(req.session.user, week)).filter(s => ids.has(s.storeId) && !s.held);
+  const box = (await outbox(req.session.user, week, what)).filter(s => ids.has(s.storeId) && !s.held);
   const results = [];
   for (const s of box) {
     for (const c of s.to) {
       let ok = true, error = null;
       try {
         if (c.kind === 'sms') await sender.sendSms(c.address, c.body);
-        else await sender.sendEmail(c.address, `${s.storeName || s.storeId} labor target, P${week.period} W${week.week}`, c.body);
+        else await sender.sendEmail(c.address, `${s.storeName || s.storeId} labor ${what === 'pace' ? 'pacing' : 'target'}, P${week.period} W${week.week}`, c.body);
       } catch (e) {
         ok = false; error = e.message;
         if (e.optedOut) await db.markOptedOut(c.id);
       }
-      await db.logSend({ weekStart: week.weekStart, storeId: s.storeId, kind: c.kind, address: c.address, body: c.body, ok, error, by: req.session.user.username });
+      await db.logSend({ weekStart: week.weekStart, storeId: s.storeId, kind: c.kind, address: c.address, body: c.body, ok, error, by: req.session.user.username, what });
       results.push({ storeId: s.storeId, kind: c.kind, address: c.address, ok, error });
     }
   }
   // What a store was told is what it is held to: freeze every plan that got through.
-  await db.freeze(week.weekStart, box.filter(s => results.some(r => r.ok && r.storeId === s.storeId)).map(s => s.plan));
+  if (what === 'target') await db.freeze(week.weekStart, box.filter(s => results.some(r => r.ok && r.storeId === s.storeId)).map(s => s.plan));
   res.json({ results, week: await build(req.session.user, week) });
 }));
 

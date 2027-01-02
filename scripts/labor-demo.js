@@ -33,7 +33,7 @@ const hsRows = {};
 fake('../services/labor-fourth', {
   configured: () => true,
   pullWeek: async () => ({ weekLabel: 'demo', stores: stores.slice(0, 5).map(([id, , , sales], i) => ({ storeId: id, sales: Math.round(sales * 1.03), sched: i < 3 ? Math.round(sales * 0.19) : 0, actual: null,
-    wtdSales: Math.round(sales * 0.13), wtdActual: Math.round(sales * 0.13 * (0.185 + i * 0.01)), wtdThrough: new Date(Date.now() - DAY).toISOString().slice(0, 10) })) }),
+    wtdSales: Math.round(sales * 0.13), wtdActual: Math.round(sales * 0.13 * (0.185 + i * 0.01)), wtdSched: Math.round(sales * 0.13 * 0.19), wtdThrough: new Date(Date.now() - DAY).toISOString().slice(0, 10) })) }),
 });
 // The demo never sends anything: the senders are stand-ins that only log.
 const realSend = require('../services/labor-send');
@@ -51,7 +51,7 @@ fake('../services/labor-db', {
   removeContact: async id => { contacts = contacts.filter(c => c.id !== id); },
   markOptedOut: async () => {},
   logSend: async s => { sends.push({ ...s, at: new Date().toISOString() }); },
-  getLastSends: async w => Object.fromEntries(sends.filter(s => s.weekStart === w && s.ok).map(s => [s.storeId, { at: s.at, by: s.by }])),
+  getLastSends: async w => Object.fromEntries(sends.filter(s => s.weekStart === w && s.ok && s.what !== 'pace').map(s => [s.storeId, { at: s.at, by: s.by }])),
   reachedBefore: async a => [...new Set(sends.filter(s => s.ok && a.includes(s.address)).map(s => s.address))],
   freeze: async (w, rows) => { for (const r of rows) { const x = ((weeks[w] = weeks[w] || {})[r.storeId] = weeks[w][r.storeId] || {}); if (!x.frozenAt) Object.assign(x, { frozenAt: new Date().toISOString(), frozen: { forecast: r.forecast, daasPct: r.daasPct, scheduled: r.scheduled, target: r.target } }); } },
   saveActual: async (w, id, v) => { ((weeks[w] = weeks[w] || {})[id] = weeks[w][id] || {}).actualLabor = v; },
