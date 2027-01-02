@@ -241,6 +241,8 @@ async function build(user, week) {
       ptd: done.length ? { weeks: done.length, sales: sum('sales'), target: sum('target'), labor: sum('labor'), diff: sum('diff') } : null,
       ladder: t ? math.ladder(p, settings, forecast, daasPct) : [],
       status, approvedBy: row.approvedBy || null, approvedAt: row.approvedAt || null,
+      // Why HotSchedules no longer moves this store's forecast and schedule, so the page can say so.
+      locked: started ? 'week' : !fz ? null : sent ? 'sent' : 'approved',
       sentAt: sent ? sent.at : null,
       contacts: contacts.filter(c => c.storeId === id).map(({ id: cid, kind, address, label, optedOut }) => ({ id: cid, kind, address, label, optedOut })),
     };

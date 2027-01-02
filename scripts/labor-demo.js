@@ -30,10 +30,12 @@ fake('../services/frs-db', { getAssignments: async () => assignments, getMetrics
 fake('../services/frs-pull', { easternDay: d => d.toISOString().slice(0, 10) });
 // HotSchedules stand-in: five stores have a forecast, three have built a schedule.
 const hsRows = {};
+let pulls = 0;
 fake('../services/labor-fourth', {
   configured: () => true,
-  pullWeek: async () => ({ weekLabel: 'demo', stores: stores.slice(0, 5).map(([id, , , sales], i) => ({ storeId: id, sales: Math.round(sales * 1.03), sched: i < 3 ? Math.round(sales * 0.19) : 0, actual: null,
-    wtdSales: Math.round(sales * 0.13), wtdActual: Math.round(sales * 0.13 * (0.185 + i * 0.01)), wtdSched: Math.round(sales * 0.13 * 0.19), wtdThrough: new Date(Date.now() - DAY).toISOString().slice(0, 10) })) }),
+  // Each pull after the first moves the numbers a little, the way a store editing its schedule would.
+  pullWeek: async () => (up => ({ weekLabel: 'demo', stores: stores.slice(0, 5).map(([id, , , sales], i) => ({ storeId: id, sales: Math.round(sales * 1.03 * up), sched: i < 3 ? Math.round(sales * 0.19 * up) : 0, actual: null,
+    wtdSales: Math.round(sales * 0.13), wtdActual: Math.round(sales * 0.13 * (0.185 + i * 0.01)), wtdSched: Math.round(sales * 0.13 * 0.19), wtdThrough: new Date(Date.now() - DAY).toISOString().slice(0, 10) })) }))(1 + 0.02 * pulls++),
 });
 // The demo never sends anything: the senders are stand-ins that only log.
 const realSend = require('../services/labor-send');

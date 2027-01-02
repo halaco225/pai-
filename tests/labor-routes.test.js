@@ -625,6 +625,17 @@ describe('HotSchedules', () => {
     expect(db.thaw).toHaveBeenCalledWith(WEEK, '010001');
   });
 
+  test('a locked store says why, and still carries what HotSchedules says now', async () => {
+    db.getHs.mockResolvedValue(pulled());
+    expect((await get()).body.stores[0].locked).toBeNull();
+    db.getWeekRows.mockResolvedValue({ '010001': { approvedAt: '2026-12-31T00:00:00Z', approvedBy: 'coacha', frozen: { forecast: 11000, daasPct: 2, scheduled: 1900, target: 3000 } } });
+    expect((await get()).body.stores[0]).toMatchObject({ locked: 'approved', forecast: 11000, scheduled: 1900, hsForecast: 12345, hsScheduled: 2100 });
+    db.getLastSends.mockResolvedValue({ '010001': { at: '2027-01-01T00:00:00Z' } });
+    expect((await get()).body.stores[0].locked).toBe('sent');
+    now.mockReturnValue(Date.parse('2027-01-07T15:00:00Z'));
+    expect((await get()).body.stores[0].locked).toBe('week');
+  });
+
   test('a pull that fails is not retried behind the page, and the page says why', async () => {
     const week = '2027-01-12';
     fourth.configured.mockReturnValue(true);

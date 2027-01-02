@@ -156,6 +156,7 @@
 
 <script>
   let data = null, recheck = null;      // GET /week, the week on screen
+  let pullNote = '';    // what the last pull did, until another week is opened
   let open = null;      // storeId of the open panel
   let wanted = 0;       // the latest request; an older answer is dropped
 
@@ -202,6 +203,7 @@
     try {
       const d = await api('/week' + (weekStart ? '/' + weekStart : ''));
       if (mine !== wanted) return;
+      if (data && d.week.weekStart !== data.week.weekStart) pullNote = '';
       data = d;
       if (open && !d.stores.some(s => s.storeId === open)) open = null;
       showError('');
@@ -345,18 +347,24 @@
 
   // A target worked out with no DaaS taken off is too high: say so on the row.
   const noDaas = s => (s.daasFrom === 'assumed' && s.daasPct === 0 ? ' · no DaaS in FRS, 0% assumed' : '');
+  const LOCKED = { approved: 'approved', sent: 'target sent', week: 'week running' };
+  // HotSchedules has a number and it is at least a dollar off the one on the row.
+  const moved = (hs, shown) => hs != null && shown != null && Math.abs(hs - shown) >= 1;
   function row(s) {
     const t = s.target;
     return el('tr', { class: 'store' + (open === s.storeId ? ' open' : ''), 'data-id': s.storeId, title: 'Click for the labor breakdown', onclick: () => { open = open === s.storeId ? null : s.storeId; render(); } },
       el('td', null, s.storeName || s.storeId, el('span', { class: 'sub' }, `${s.storeId} · ${open === s.storeId ? 'hide' : 'see'} breakdown`)),
-      el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'))),
+      el('td', { 'data-l': 'Forecast' }, el('span', null, field(s, 'forecast', s.forecast, s.forecastEdited, 'forecast'),
+        s.locked ? el('span', { class: 'sub', title: 'Untick Approved to follow HotSchedules again' }, `locked · ${LOCKED[s.locked]}`) : null,
+        moved(s.hsForecast, s.forecast) && (s.locked || s.forecastEdited) ? el('span', { class: 'sub', style: 'color:var(--warning)' }, `${s.locked ? '' : 'typed · '}HotSchedules now ${money(s.hsForecast)}`) : null)),
       el('td', { 'data-l': 'DaaS %' }, el('span', null, field(s, 'daasPct', s.daasPct, s.daasEdited, 'DaaS %', true))),
       el('td', { 'data-l': 'Target' }, el('span', null, el('span', { class: 'big' }, t ? pct(t.total, s.forecast) : '—'), el('span', { class: 'sub' }, t ? money(t.total) + noDaas(s) : ''))),
       el('td', { 'data-l': 'Scheduled' }, el('span', null,
         s.scheduled != null && pct(s.scheduled, s.forecast) ? el('span', { class: 'big top' }, pct(s.scheduled, s.forecast)) : null,
-        field(s, 'scheduled', s.scheduled, s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
+        field(s, 'scheduled', s.scheduled, !s.locked && s.scheduledFrom === 'typed' && s.hsScheduled != null, 'scheduled labor'),
         s.scheduledFrom === 'hotschedules' ? el('span', { class: 'sub' }, 'from HotSchedules')
-          : s.scheduled == null && data.hs.pulledAt ? el('span', { class: 'sub' }, s.hsSeen ? 'nothing in HotSchedules yet' : 'not in the HotSchedules report') : null)),
+          : s.scheduled == null && data.hs.pulledAt ? el('span', { class: 'sub' }, s.hsSeen ? 'nothing in HotSchedules yet' : 'not in the HotSchedules report') : null,
+        s.locked && moved(s.hsScheduled, s.scheduled) ? el('span', { class: 'sub', style: 'color:var(--warning)' }, `HotSchedules now ${money(s.hsScheduled)}, ${s.hsScheduled > s.scheduled ? 'up' : 'down'} ${money(Math.abs(s.hsScheduled - s.scheduled))} since ${s.locked === 'sent' ? 'sent' : 'approved'}`) : null)),
       el('td', { 'data-l': 'vs target' }, vsPill(s)),
       el('td', { 'data-l': 'Approved' }, el('input', {
         type: 'checkbox', checked: s.status === 'approved' || s.status === 'sent', 'aria-label': `Approve ${s.storeName || s.storeId}`,
@@ -400,6 +408,7 @@
     else if (data.hs.error) notes.push(`HotSchedules could not be read: ${data.hs.error}. Forecasts are from FRS history and scheduled labor is typed until it can.`);
     else if (data.hs.pulledAt) notes.push(`Forecast and scheduled labor are from HotSchedules, last read ${when(data.hs.pulledAt)}. Anything you type wins.`);
     else if (!data.hs.configured) notes.push('HotSchedules is not connected on the server, so forecasts come from FRS history and scheduled labor is typed.');
+    if (pullNote) notes.push(pullNote);
     $('notes').replaceChildren(...notes.map(n => el('p', { class: 'note' }, n)));
 
     if (data.started) { renderPost(stores); return; }
@@ -625,7 +634,15 @@
   $('sendBtn').addEventListener('click', openSend);
   $('pullBtn').addEventListener('click', async () => {
     $('pullBtn').disabled = true; $('pullBtn').textContent = 'Asking HotSchedules…'; showError('');
-    try { data = (await send('POST', `/week/${data.week.weekStart}/pull`, {})).week; } catch (e) { showError(e.message); }
+    const was = new Map(data.stores.map(s => [s.storeId, [s.forecast, s.scheduled, s.soFar && s.soFar.labor].join()]));
+    try {
+      data = (await send('POST', `/week/${data.week.weekStart}/pull`, {})).week;
+      const changed = data.stores.filter(s => was.get(s.storeId) !== [s.forecast, s.scheduled, s.soFar && s.soFar.labor].join()).length;
+      const locked = data.stores.filter(s => s.locked).length, typed = data.stores.filter(s => !s.locked && s.forecastEdited).length;
+      pullNote = `HotSchedules read just now: ${changed} of ${data.stores.length} stores changed.`
+        + (locked ? ` ${locked} ${locked === 1 ? 'is' : 'are'} locked (${data.started ? 'the week has started' : 'approved or target sent'}) and ${locked === 1 ? 'keeps its' : 'keep their'} forecast and schedule${data.started ? '' : ' until Approved is unticked'}.` : '')
+        + (typed ? ` ${typed} ${typed === 1 ? 'has' : 'have'} a typed forecast, which stays until you press ↺.` : '');
+    } catch (e) { showError(e.message); }
     render();
   });
   $('sendGo').addEventListener('click', doSend);
