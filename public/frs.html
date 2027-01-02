@@ -66,6 +66,9 @@
   .open-week h2 { font-size: 13px; font-weight: 700; color: var(--text-secondary); margin: 18px 0 8px; }
   .open-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 10px; }
   .open-card .what { font-size: 14px; font-weight: 700; color: var(--text-primary); }
+  .open-filter { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 4px; }
+  .open-n { margin-left: 8px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--text-secondary); font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+  .open-n:hover, .open-n:focus-visible { color: var(--text-primary); border-color: var(--text-secondary); }
   .open-card .val { font-size: 13px; color: var(--text-secondary); }
   .empty { color: var(--text-secondary); font-size: 14px; padding: 20px 0; }
   .hist-filter { margin: 0 0 8px; }
@@ -242,6 +245,7 @@
   let wanted = null;     // the week most recently asked for
   let data = null;       // GET /week/:weekStart, the week on screen
   let openItems = [];    // GET /open
+  const openPick = { coach: '', store: '' }; // the open list's two filters
   let view = 'sheet';
   let panel = null;      // { storeId, metricKey, history }
   let hist = { comments: [], more: false, storeId: '', loaded: false };  // GET /comments, pages appended
@@ -468,7 +472,10 @@
         return el('tr', { class: 'total' }, el('th', { class: 'row-head', scope: 'row' }, r.label),
           cols.map(c => el('td', { class: 'plain' }, fmtCell(r.cells[c.key]))));
       }
-      return el('tr', null, el('th', { class: 'row-head', scope: 'row', title: r.label }, r.label),
+      const waiting = openItems.filter(it => it.storeId === r.storeId).length;
+      const jump = waiting ? el('button', { class: 'open-n', type: 'button', title: 'Show this store\'s open items',
+        onclick: () => { openPick.coach = ''; openPick.store = r.storeId; view = 'open'; render(); } }, waiting + ' open') : null;
+      return el('tr', null, el('th', { class: 'row-head', scope: 'row', title: r.label }, r.label, jump),
         cols.map(c => {
           const shown = fmtCell(r.cells[c.key]);
           const f = flagOf(r.storeId, c.key);
@@ -485,9 +492,27 @@
 
   function renderOpen() {
     if (!openItems.length) return el('p', { class: 'empty' }, 'Nothing is waiting on you.');
-    const out = el('div');
+    // Two filters: area coach, then that coach's stores. Each option carries its count.
+    const tally = (list, key, name) => {
+      const m = new Map();
+      for (const it of list) if (it[key]) m.set(it[key], { name: name(it), n: (m.get(it[key]) || { n: 0 }).n + 1 });
+      return [...m].sort((x, y) => x[1].name.localeCompare(y[1].name));
+    };
+    const coaches = tally(openItems, 'areaCoach', it => it.areaCoach);
+    if (!coaches.some(([k]) => k === openPick.coach)) openPick.coach = '';
+    const ofCoach = openItems.filter(it => !openPick.coach || it.areaCoach === openPick.coach);
+    const stores = tally(ofCoach, 'storeId', it => [it.storeId, it.storeName].filter(Boolean).join(' '));
+    if (!stores.some(([k]) => k === openPick.store)) openPick.store = '';
+    const shown = ofCoach.filter(it => !openPick.store || it.storeId === openPick.store);
+    const picker = (id, label, all, opts, field) => el('div', { class: 'frs-field' }, el('label', { for: id }, label),
+      el('select', { id, onchange: e => { openPick[field] = e.target.value; if (field === 'coach') openPick.store = ''; render(); } },
+        el('option', { value: '' }, all),
+        opts.map(([k, o]) => el('option', { value: k, selected: k === openPick[field] }, o.name + ' (' + o.n + ')'))));
+    const out = el('div', null, el('div', { class: 'open-filter' },
+      coaches.length > 1 ? picker('openCoach', 'Area coach', 'All area coaches (' + openItems.length + ')', coaches, 'coach') : null,
+      picker('openStore', 'Store', 'All stores (' + ofCoach.length + ')', stores, 'store')));
     let group = null, last = null;
-    for (const it of openItems) {
+    for (const it of shown) {
       if (it.weekStart !== last) {
         last = it.weekStart;
         group = el('section', { class: 'open-week' }, el('h2', null, `${spaced(it.weekLabel) || it.weekStart} (week of ${it.weekStart})`));

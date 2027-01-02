@@ -149,7 +149,7 @@ router.get('/open', wrap(async (req, res) => {
   }
   res.json({
     items: flags.map(({ week, label, ...flag }) => ({
-      flag, storeId: flag.storeId, storeName: a[flag.storeId].store_name || null, metricKey: flag.metricKey,
+      flag, storeId: flag.storeId, storeName: a[flag.storeId].store_name || null, areaCoach: a[flag.storeId].area_coach || null, metricKey: flag.metricKey,
       label, num: flag.num, weekStart: flag.weekStart, weekLabel: week ? week.label : null,
     })),
   });

@@ -531,7 +531,7 @@ describe('reading', () => {
     db.getOpenFlags.mockResolvedValue([{ ...flag(), num: 40, text: null }, { ...flag({ id: 'f2', storeId: '000002' }), num: 40, text: null }]);
     const res = await request(app).get('/api/frs/open');
     expect(res.body.items).toHaveLength(1);
-    expect(res.body.items[0]).toMatchObject({ storeId: '000001', storeName: 'Store One', label: 'RGM Hours', weekLabel: 'P13W3' });
+    expect(res.body.items[0]).toMatchObject({ storeId: '000001', storeName: 'Store One', areaCoach: 'Coach A', label: 'RGM Hours', weekLabel: 'P13W3' });
   });
 
   test('GET /weeks names the last week that has ended in Eastern time, for the upload box', async () => {
