@@ -274,8 +274,8 @@ async function build(user, week) {
 router.use(requireAuth);
 
 router.get('/week/:weekStart?', wrap(async (req, res) => {
-  // With no week named: the one that starts next, which is the one being planned.
-  const week = req.params.weekStart ? weekOf(req.params.weekStart) : weekFromDate(shift(today(), 7));
+  // With no week named: the one we are in. Next week's planning is one step ahead.
+  const week = req.params.weekStart ? weekOf(req.params.weekStart) : weekFromDate(today());
   if (!week) return fail(res, 400, 'Not the start of a fiscal week');
   const out = await build(req.session.user, week);
   // Keep HotSchedules fresh behind the page: the answer shows on the next look.

@@ -85,9 +85,10 @@ test('a coach sees only their own stores, with the target the maths gives', asyn
   expect(db.getSalesHistory).toHaveBeenCalledWith(['010001'], '2026-10-06', '2026-12-29');
 });
 
-test('with no week named it opens the week that starts next', async () => {
+test('with no week named it opens the week we are in', async () => {
   const r = await request(app).get('/api/labor/week');
-  expect(r.body.week.weekStart).toBe(WEEK);
+  expect(r.body.week.weekStart).toBe('2026-12-29');
+  expect(r.body.next).toBe(WEEK);
 });
 
 test('a store with no plan row has no target and says why', async () => {
